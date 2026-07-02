@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server';
+import { voiceSchema } from '@/lib/validations';
 
 export async function POST(req: Request) {
   try {
-    const { text, voiceId } = await req.json();
-
-    if (!text) {
-      return NextResponse.json({ error: 'Text content is required' }, { status: 400 });
+    const body = await req.json();
+    const validation = voiceSchema.safeParse(body);
+    if (!validation.success) {
+      return NextResponse.json(
+        { error: 'Validation failed', details: validation.error.format() },
+        { status: 400 }
+      );
     }
+    const { text, voiceId } = validation.data;
 
     const apiKey = process.env.ELEVENLABS_API_KEY;
 

@@ -5,6 +5,7 @@ import { Form, Input, Button, Typography, message } from 'antd';
 import { gsap } from 'gsap';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { createSupabaseBrowserClient } from '@/lib/supabase-client';
 
 const { Text } = Typography;
 
@@ -333,13 +334,35 @@ export default function LoginPage() {
     };
   }, []);
 
-  const onFinish = () => {
+  const onFinish = async (values: any) => {
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.signInWithPassword({
+        email: values.email,
+        password: values.password,
+      });
+
+      if (error) {
+        message.error(error.message);
+        setLoading(false);
+        return;
+      }
+
+      // Sync user to custom database tables (creates User and default Workspace)
+      try {
+        await fetch('/api/user/sync', { method: 'POST' });
+      } catch (syncErr) {
+        console.error('Failed to sync user:', syncErr);
+      }
+
       message.success('Logged in successfully!');
       router.push('/dashboard');
-    }, 800);
+    } catch (err: any) {
+      message.error(err.message || 'An error occurred during login.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

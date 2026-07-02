@@ -5,6 +5,7 @@ import { Form, Input, Button, Typography, message } from 'antd';
 import { gsap } from 'gsap';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { createSupabaseBrowserClient } from '@/lib/supabase-client';
 
 const { Title, Text } = Typography;
 
@@ -301,13 +302,40 @@ export default function RegisterPage() {
     };
   }, []);
 
-  const onFinish = (values: any) => {
+  const onFinish = async (values: any) => {
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.signUp({
+        email: values.email,
+        password: values.password,
+        options: {
+          data: {
+            name: values.name,
+          },
+        },
+      });
+
+      if (error) {
+        message.error(error.message);
+        setLoading(false);
+        return;
+      }
+
+      // Sync user to custom database tables (creates User and default Workspace)
+      try {
+        await fetch('/api/user/sync', { method: 'POST' });
+      } catch (syncErr) {
+        console.error('Failed to sync user:', syncErr);
+      }
+
       message.success('Account created successfully!');
       router.push('/onboarding');
-    }, 1000);
+    } catch (err: any) {
+      message.error(err.message || 'An error occurred during registration.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

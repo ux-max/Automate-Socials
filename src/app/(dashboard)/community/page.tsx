@@ -2,121 +2,157 @@
 
 export const dynamic = 'force-dynamic';
 
-import React, { useState, ReactNode, Suspense } from 'react';
-import { Typography, Tabs, Avatar, List, Input, Button, Badge, Space, Tag, Popover, Checkbox } from 'antd';
+import React, { useState, Suspense, useEffect } from 'react';
+import { Typography, Checkbox, Badge, Popover, Button, Input, Avatar, List, Spin } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { 
   SendOutlined, 
   MessageOutlined, 
-  SmileOutlined, 
-  MoreOutlined,
-  HeartOutlined,
-  ShareAltOutlined,
-  AppstoreOutlined
+  AppstoreOutlined,
+  HeartOutlined
 } from '@ant-design/icons';
-import { InstagramIcon, LinkedinIcon, YoutubeIcon } from '@/components/SocialIcons';
+import { InstagramIcon, LinkedinIcon, YoutubeIcon, GoogleIcon, FacebookIcon } from '@/components/SocialIcons';
 
 const { Title, Text } = Typography;
-
-// Mock Data
-const MOCK_POSTS = [
-  {
-    id: '1',
-    platform: 'Instagram',
-    channelId: '1',
-    username: 'alex_creative',
-    content: 'Our new scheduling feature is live! 🚀 Check out the link in bio to start automating your growth.',
-    image: 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?w=800&auto=format&fit=crop',
-    likes: 1240,
-    commentsCount: 12,
-    timestamp: '2h ago',
-    comments: [
-      { id: 'c1', user: 'digital_nomad', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=nomad', text: 'This is a game changer for my workflow!', timestamp: '1h ago' },
-      { id: 'c2', user: 'marketing_pro', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=pro', text: 'Does it support Reels scheduling?', timestamp: '45m ago' },
-      { id: 'c3', user: 'growth_expert', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=expert', text: 'I love the clean UI. Very intuitive.', timestamp: '30m ago' },
-    ]
-  },
-  {
-    id: '2',
-    platform: 'LinkedIn',
-    channelId: '3',
-    username: 'Alex Rivera (LinkedIn)',
-    content: 'Proud to announce that we\'ve reached 10,000 active users! Thank you to our amazing community for the trust and support. We are just getting started.',
-    likes: 850,
-    commentsCount: 24,
-    timestamp: '5h ago',
-    comments: [
-      { id: 'c4', user: 'Sarah Johnson', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Sarah', text: 'Congratulations on this milestone! Well deserved.', timestamp: '4h ago' },
-      { id: 'c5', user: 'Michael Chen', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Michael', text: 'Excited to see what\'s coming next in the roadmap.', timestamp: '2h ago' },
-    ]
-  },
-  {
-    id: '3',
-    platform: 'YouTube',
-    channelId: '2',
-    username: 'Alex Rivera (YouTube)',
-    content: 'How to Scale Your Agency in 2024 | Full Masterclass is now available on our channel.',
-    image: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&auto=format&fit=crop',
-    likes: 3200,
-    commentsCount: 156,
-    timestamp: '1d ago',
-    comments: [
-      { id: 'c6', user: 'Agencies Only', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Agencies', text: 'The section on client retention was pure gold.', timestamp: '20h ago' },
-      { id: 'c7', user: 'SaaS Builder', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=SaaS', text: 'Best video on the channel so far.', timestamp: '15h ago' },
-    ]
-  }
-];
 
 function CommunityContent() {
   const searchParams = useSearchParams();
   const channelId = searchParams.get('channelId');
+  
+  const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string | null>(null);
+  const [posts, setPosts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [replyText, setReplyText] = useState('');
   const [filterChannels, setFilterChannels] = useState<string[]>([]);
   const [replyingToCommentId, setReplyingToCommentId] = useState<string | null>(null);
-
   const [selectedPostId, setSelectedPostId] = useState('');
+  const [submittingReply, setSubmittingReply] = useState(false);
 
-  const filteredPosts = MOCK_POSTS.filter(p => {
-    if (channelId) return p.channelId === channelId;
+  useEffect(() => {
+    async function fetchCommunityData() {
+      setLoading(true);
+      try {
+        let wid = currentWorkspaceId;
+        if (!wid) {
+          const syncRes = await fetch('/api/user/sync', { method: 'POST' });
+          if (syncRes.ok) {
+            const syncData = await syncRes.json();
+            wid = syncData.user?.workspaces?.[0]?.id;
+            if (wid) setCurrentWorkspaceId(wid);
+          }
+        }
+        
+        if (!wid) return;
+
+        const res = await fetch(`/api/workspaces/${wid}/community`);
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setPosts(data);
+          if (data.length > 0 && !selectedPostId) {
+            setSelectedPostId(data[0].id);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch community data:', error);
+      } finally {
+        setLoading(false);
+      }
+    }
+    fetchCommunityData();
+    // Poll every 30 seconds for new comments
+    const intervalId = setInterval(fetchCommunityData, 30000);
+    return () => clearInterval(intervalId);
+  }, [currentWorkspaceId]);
+
+  const filteredPosts = posts.filter(p => {
+    if (channelId) return p.channelIds.includes(channelId);
     return filterChannels.length === 0 || filterChannels.includes(p.platform.toLowerCase());
   });
 
   React.useEffect(() => {
-    if (filteredPosts.length > 0) {
+    if (filteredPosts.length > 0 && !filteredPosts.find(p => p.id === selectedPostId)) {
       setSelectedPostId(filteredPosts[0].id);
-    } else {
-      setSelectedPostId('');
     }
-  }, [channelId, filterChannels]);
+  }, [filterChannels, filteredPosts, selectedPostId]);
 
-  const selectedPost = MOCK_POSTS.find(p => p.id === selectedPostId) || filteredPosts[0];
+  const selectedPost = posts.find(p => p.id === selectedPostId) || filteredPosts[0];
+
+  const handleReply = async (commentId: string) => {
+    if (!replyText.trim() || !currentWorkspaceId) return;
+    setSubmittingReply(true);
+    try {
+      const res = await fetch(`/api/workspaces/${currentWorkspaceId}/comments/${commentId}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: replyText.trim() })
+      });
+      if (res.ok) {
+        const { reply } = await res.json();
+        // Update local state to show the reply immediately
+        setPosts(prevPosts => prevPosts.map(p => {
+          if (p.id === selectedPostId) {
+            const newComments = p.comments.map((c: any) => {
+              if (c.id === commentId) {
+                return { ...c, replies: [...(c.replies || []), reply] };
+              }
+              return c;
+            });
+            return { ...p, comments: newComments };
+          }
+          return p;
+        }));
+        setReplyText('');
+        setReplyingToCommentId(null);
+      } else {
+        const err = await res.json();
+        alert(`Failed to reply: ${err.error}`);
+      }
+    } catch (e) {
+      console.error(e);
+      alert('An error occurred while posting reply');
+    } finally {
+      setSubmittingReply(false);
+    }
+  };
 
   const channels = [
+    { id: 'facebook', name: 'Facebook', icon: <FacebookIcon className="w-4 h-4 text-[#1877F2]" /> },
     { id: 'instagram', name: 'Instagram', icon: <InstagramIcon className="w-4 h-4 text-[#E1306C]" /> },
     { id: 'linkedin', name: 'LinkedIn', icon: <LinkedinIcon className="w-4 h-4 text-[#0A66C2]" /> },
     { id: 'youtube', name: 'YouTube', icon: <YoutubeIcon className="w-4 h-4 text-[#FF0000]" /> },
+    { id: 'google', name: 'Google Business', icon: <GoogleIcon className="w-4 h-4 text-gray-800" /> },
   ];
 
   const getPlatformIcon = (platform: string, size = "w-4 h-4") => {
-    switch (platform.toLowerCase()) {
+    switch (platform?.toLowerCase()) {
+      case 'facebook': return <FacebookIcon className={`${size} text-white`} />;
       case 'instagram': return <InstagramIcon className={`${size} text-white`} />;
       case 'linkedin': return <LinkedinIcon className={`${size} text-white`} />;
       case 'youtube': return <YoutubeIcon className={`${size} text-white`} />;
+      case 'google': return <GoogleIcon className={`${size} text-white`} />;
       default: return null;
     }
   };
 
   const getPlatformColor = (platform: string) => {
-    switch (platform.toLowerCase()) {
+    switch (platform?.toLowerCase()) {
+      case 'facebook': return '#1877F2';
       case 'instagram': return 'linear-gradient(45deg, #f09433 0%,#e6683c 25%,#dc2743 50%,#cc2366 75%,#bc1888 100%)';
       case 'linkedin': return '#0A66C2';
       case 'youtube': return '#FF0000';
+      case 'google': return '#1a73e8';
       default: return '#282828';
     }
   };
 
-
+  if (loading && posts.length === 0) {
+    return (
+      <div className="flex-1 flex items-center justify-center h-full">
+        <Spin size="large" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full">
@@ -127,7 +163,7 @@ function CommunityContent() {
             <Title level={3} className="!mb-1">Community</Title>
             <Text className="text-gray-500 block">Manage and respond to all your social interactions</Text>
           </div>
-                  {!channelId && (
+          {!channelId && (
             <div className="flex items-center gap-6">
               <Popover 
                 placement="bottomRight"
@@ -176,6 +212,9 @@ function CommunityContent() {
         {/* Left Side: Post List */}
         <div className="w-[400px] border-r border-gray-100 flex flex-col bg-white">
           <div className="flex-1 overflow-y-auto no-scrollbar">
+            {filteredPosts.length === 0 ? (
+              <div className="p-8 text-center text-gray-400">No posts found</div>
+            ) : (
             <List
               dataSource={filteredPosts}
               renderItem={(post) => (
@@ -203,12 +242,12 @@ function CommunityContent() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex justify-between items-start mb-1">
-                        <Text className="font-bold text-gray-800 truncate block">{post.username}</Text>
-                        <Text className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{post.timestamp}</Text>
+                        <Text className="font-bold text-gray-800 truncate block">Post</Text>
+                        <Text className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{new Date(post.timestamp).toLocaleDateString()}</Text>
                       </div>
                       <Text className="text-xs text-gray-500 line-clamp-2 leading-relaxed mb-2">{post.content}</Text>
                       <div className="flex items-center gap-3">
-                        <Badge count={post.commentsCount} color="#F3F4F6" style={{ color: '#6B7280', fontSize: '10px', boxShadow: 'none', border: '1px solid #E5E7EB' }} />
+                        <Badge count={post.comments.length} color="#F3F4F6" style={{ color: '#6B7280', fontSize: '10px', boxShadow: 'none', border: '1px solid #E5E7EB' }} />
                         <Text className="text-[10px] font-medium text-gray-400 uppercase tracking-widest">Comments</Text>
                       </div>
                     </div>
@@ -216,6 +255,7 @@ function CommunityContent() {
                 </div>
               )}
             />
+            )}
           </div>
         </div>
 
@@ -233,7 +273,7 @@ function CommunityContent() {
                     {getPlatformIcon(selectedPost.platform, "w-5 h-5")}
                   </div>
                   <div>
-                    <Text className="font-semibold text-gray-800 block leading-tight">{selectedPost.username}</Text>
+                    <Text className="font-semibold text-gray-800 block leading-tight capitalize">{selectedPost.platform} Post</Text>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <div className="w-1.5 h-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]" />
                       <Text className="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Active Thread</Text>
@@ -246,13 +286,12 @@ function CommunityContent() {
                 {/* Original Post Card */}
                 <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 mb-8 max-w-2xl mx-auto">
                   <div className="flex items-center gap-3 mb-4">
-                    <Avatar size={40} src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${selectedPost.username}`} />
                     <div>
-                      <Text className="font-bold block">{selectedPost.username}</Text>
-                      <Text className="text-xs text-gray-400">{selectedPost.timestamp} • {selectedPost.platform}</Text>
+                      <Text className="font-bold block capitalize">{selectedPost.platform}</Text>
+                      <Text className="text-xs text-gray-400">{new Date(selectedPost.timestamp).toLocaleString()}</Text>
                     </div>
                   </div>
-                  <Text className="text-gray-700 leading-relaxed block mb-4">{selectedPost.content}</Text>
+                  <Text className="text-gray-700 leading-relaxed block mb-4 whitespace-pre-wrap">{selectedPost.content}</Text>
                   {selectedPost.image && (
                     <div className="relative w-full h-80 rounded-2xl overflow-hidden mb-4 border border-gray-50">
                       <Image src={selectedPost.image} layout="fill" objectFit="cover" alt="Preview" />
@@ -261,11 +300,11 @@ function CommunityContent() {
                   <div className="flex items-center gap-6 pt-4 border-t border-gray-50">
                     <div className="flex items-center gap-2">
                       <HeartOutlined className="text-gray-400 text-lg" />
-                      <Text className="text-sm font-bold text-gray-500">{selectedPost.likes}</Text>
+                      <Text className="text-sm font-bold text-gray-500">{selectedPost.analytics[0]?.likes || 0}</Text>
                     </div>
                     <div className="flex items-center gap-2">
                       <MessageOutlined className="text-gray-400 text-lg" />
-                      <Text className="text-sm font-bold text-gray-500">{selectedPost.commentsCount}</Text>
+                      <Text className="text-sm font-bold text-gray-500">{selectedPost.comments.length}</Text>
                     </div>
                   </div>
                 </div>
@@ -274,19 +313,39 @@ function CommunityContent() {
                 <div className="max-w-2xl mx-auto space-y-6 pb-20">
                   <div className="flex items-center justify-between mb-6">
                     <Text className="text-sm font-bold text-gray-400 uppercase tracking-widest">Responses ({selectedPost.comments.length})</Text>
-                    <Button type="link" size="small" className="text-xs font-bold uppercase tracking-wider text-gray-500 hover:text-black">Newest First</Button>
                   </div>
                   <div className="space-y-4">
-                    {selectedPost.comments.map(comment => (
+                    {selectedPost.comments.map((comment: any) => (
                       <div key={comment.id} className="flex gap-4 group">
-                        <Avatar size={36} src={comment.avatar} className="flex-shrink-0" />
+                        <Avatar size={36} src={comment.authorAvatar} className="flex-shrink-0" />
                         <div className="flex-1 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm transition-all group-hover:border-gray-300">
                           <div className="flex justify-between mb-1">
-                            <Text className="font-bold text-gray-800 text-sm">{comment.user}</Text>
-                            <Text className="text-[10px] text-gray-400 font-bold uppercase">{comment.timestamp}</Text>
+                            <Text className="font-bold text-gray-800 text-sm">{comment.authorName}</Text>
+                            <Text className="text-[10px] text-gray-400 font-bold uppercase">{new Date(comment.createdAt).toLocaleString()}</Text>
                           </div>
+                          {comment.starRating && (
+                            <div className="mb-2 text-yellow-400 text-[10px] flex gap-0.5">
+                              {'★'.repeat(comment.starRating)}{'☆'.repeat(5 - comment.starRating)}
+                            </div>
+                          )}
                           <Text className="text-sm text-gray-600 block mb-2 leading-relaxed">{comment.text}</Text>
-                          <div className="flex items-center gap-4">
+                          
+                          {/* Render Replies */}
+                          {comment.replies && comment.replies.length > 0 && (
+                            <div className="mt-4 mb-2 pl-4 border-l-2 border-gray-100 space-y-3">
+                              {comment.replies.map((reply: any) => (
+                                <div key={reply.id}>
+                                  <div className="flex justify-between items-center mb-1">
+                                    <Text className="font-bold text-gray-800 text-xs">You (Automate Socials)</Text>
+                                    <Text className="text-[10px] text-gray-400 uppercase">{new Date(reply.createdAt).toLocaleString()}</Text>
+                                  </div>
+                                  <Text className="text-xs text-gray-600 block">{reply.text}</Text>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-4 mt-2">
                             <Button 
                               type="text" 
                               size="small" 
@@ -297,7 +356,7 @@ function CommunityContent() {
                                   setReplyText('');
                                 } else {
                                   setReplyingToCommentId(comment.id);
-                                  setReplyText(`@${comment.user} `);
+                                  setReplyText(`@${comment.authorName} `);
                                 }
                               }}
                             >
@@ -306,32 +365,24 @@ function CommunityContent() {
                           </div>
 
                           {replyingToCommentId === comment.id && (
-                            <div className="mt-4 flex items-center gap-3 bg-[#F9F9F9] p-2 rounded-xl border border-gray-100 animate-in fade-in slide-in-from-top-1 duration-200">
+                            <div className="mt-4 flex items-center gap-3 bg-[#F9F9F9] p-2 rounded-xl border border-gray-100">
                               <Input 
-                                placeholder={`Reply to ${comment.user}...`} 
+                                placeholder={`Reply to ${comment.authorName}...`} 
                                 variant="borderless"
                                 value={replyText}
                                 onChange={(e) => setReplyText(e.target.value)}
                                 className="flex-1 text-sm"
                                 autoFocus
-                                onPressEnter={() => {
-                                  if (replyText.trim()) {
-                                    setReplyText('');
-                                    setReplyingToCommentId(null);
-                                  }
-                                }}
+                                disabled={submittingReply}
+                                onPressEnter={() => handleReply(comment.id)}
                               />
                               <Button 
                                 type="primary" 
                                 icon={<SendOutlined />} 
                                 size="small"
+                                loading={submittingReply}
                                 className="rounded-lg h-8 w-8 flex items-center justify-center bg-[#282828] hover:bg-[#404040] border-none shadow-sm"
-                                onClick={() => {
-                                  if (replyText.trim()) {
-                                    setReplyText('');
-                                    setReplyingToCommentId(null);
-                                  }
-                                }}
+                                onClick={() => handleReply(comment.id)}
                               />
                             </div>
                           )}
@@ -350,28 +401,6 @@ function CommunityContent() {
           )}
         </div>
       </div>
-
-      <style dangerouslySetInnerHTML={{
-        __html: `
-          .custom-search .ant-input-wrapper {
-            background-color: #F9F9F9;
-            border-radius: 12px;
-            overflow: hidden;
-            border: 1px solid #F3F4F6;
-          }
-          .custom-search .ant-input {
-            background-color: transparent !important;
-          }
-          .custom-search .ant-input-search-button {
-            background-color: transparent !important;
-            border: none !important;
-            color: #9CA3AF !important;
-          }
-          .custom-search .ant-input-search-button:hover {
-            color: #111827 !important;
-          }
-        `
-      }} />
     </div>
   );
 }

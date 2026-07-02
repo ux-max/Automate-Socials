@@ -1,5 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  allowedDevOrigins: ["*"],
+  experimental: {
+    optimizePackageImports: ['antd', '@ant-design/icons'],
+    serverComponentsExternalPackages: ['@prisma/client'],
+  },
   images: {
     remotePatterns: [
       {
@@ -9,9 +14,14 @@ const nextConfig = {
       {
         protocol: 'https',
         hostname: 'api.dicebear.com',
+      },
+      {
+        protocol: 'https',
+        hostname: 'xtqvtkrwogqjvsjbtjjz.supabase.co',
       }
     ],
-  },
+  }
 };
 
 export default nextConfig;
+

@@ -15,6 +15,12 @@ export interface Post {
   createdAt: string;
   tags: string[];
   instagramType?: 'post' | 'reel' | 'story';
+  reactionsCount?: number;
+  commentsCount?: number;
+  impressionsCount?: number;
+  reachCount?: number;
+  viewsCount?: number;
+  engRate?: string;
 }
 
 interface PostState {

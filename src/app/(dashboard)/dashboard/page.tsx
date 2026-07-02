@@ -2,8 +2,8 @@
 
 export const dynamic = 'force-dynamic';
 
-import { useState, Suspense } from 'react';
-import { Button, Typography, Space, Tabs, Select, Badge, Radio, Card, Empty, Tag, Dropdown, Modal, DatePicker, Checkbox, Popover, Calendar, Avatar } from 'antd';
+import { useState, useEffect, Suspense } from 'react';
+import { Button, Typography, Space, Tabs, Select, Badge, Radio, Card, Empty, Tag, Dropdown, Modal, DatePicker, Checkbox, Popover, Calendar, Avatar, Pagination } from 'antd';
 import { 
   AppstoreOutlined, 
   UnorderedListOutlined, 
@@ -28,7 +28,8 @@ import {
   SendOutlined,
   ArrowRightOutlined,
   UserOutlined,
-  DownOutlined
+  DownOutlined,
+  LoadingOutlined
 } from '@ant-design/icons';
 import Link from 'next/link';
 import { usePostStore, Post } from '@/store/postStore';
@@ -65,23 +66,7 @@ const generateMockAnalytics = (postId: string, channelId: string) => {
   return { reactions, comments, engRate, impressions, reach, views };
 };
 
-const getChannelPlatform = (id: string) => {
-  if (id === '1') return 'instagram';
-  if (id === '2') return 'youtube';
-  return 'linkedin';
-};
 
-const getChannelName = (id: string) => {
-  if (id === '1') return 'alex_creative';
-  if (id === '2') return 'Alex Rivera (YouTube)';
-  return 'Alex Rivera (LinkedIn)';
-};
-
-const getChannelColor = (id: string) => {
-  if (id === '1') return { bg: '#FFFFFF', border: '#E5E7EB', text: '#E1306C' };
-  if (id === '2') return { bg: '#FFFFFF', border: '#E5E7EB', text: '#FF0000' };
-  return { bg: '#FFFFFF', border: '#E5E7EB', text: '#0A66C2' };
-};
 
 const tagMap: Record<string, { name: string; color: string }> = {
   'tag-1': { name: 'Promotion', color: '#5CBB7A' },
@@ -219,6 +204,297 @@ function DashboardContent() {
   const [previewPost, setPreviewPost] = useState<Post | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [calendarMode, setCalendarMode] = useState<any>('month');
+  const [activeTab, setActiveTab] = useState('queue');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+
+  const [dbPosts, setDbPosts] = useState<any[]>([]);
+  const [workspaceChannels, setWorkspaceChannels] = useState<any[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [postsLoading, setPostsLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPosts, setTotalPosts] = useState(0);
+  const pageSize = 10;
+  const [isPollingActive, setIsPollingActive] = useState(false);
+  const [postsCache, setPostsCache] = useState<Record<string, { posts: any[]; total: number; timestamp: number }>>({});
+
+  const handleTabChange = (key: string) => {
+    setActiveTab(key);
+    setCurrentPage(1);
+  };
+
+  const handleViewModeChange = (mode: 'list' | 'calendar') => {
+    setViewMode(mode);
+    setCurrentPage(1);
+  };
+
+  const fetchWorkspaceAndChannels = async (force = false) => {
+    try {
+      if (workspaceId && workspaceChannels.length > 0 && !force) {
+        return workspaceId;
+      }
+      const syncRes = await fetch('/api/user/sync', { method: 'POST' });
+      if (!syncRes.ok) return null;
+      const syncData = await syncRes.json();
+      
+      const workspace = syncData.user?.workspaces?.[0];
+      if (workspace) {
+        setWorkspaceId(workspace.id);
+        const channelsRes = await fetch(`/api/workspaces/${workspace.id}/channels`);
+        if (channelsRes.ok) {
+          const channelsData = await channelsRes.json();
+          const channels = channelsData.channels || [];
+          setWorkspaceChannels(channels);
+          return workspace.id;
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load workspace and channels:', err);
+    }
+    return null;
+  };
+
+  const fetchPostsOnly = async (wsId: string, page: number, tab: string, cacheKey: string, silent = false) => {
+    try {
+      const isCalendar = viewMode === 'calendar';
+      const url = isCalendar 
+        ? `/api/workspaces/${wsId}/posts` 
+        : `/api/workspaces/${wsId}/posts?status=${tab}&page=${page}&limit=${pageSize}`;
+      const postsRes = await fetch(url);
+      if (postsRes.ok) {
+        const postsData = await postsRes.json();
+        let total = 0;
+        if (!isCalendar) {
+          total = postsData.pagination?.total || 0;
+        }
+        const rawPosts = postsData.posts || [];
+        
+        let currentChannels = workspaceChannels;
+        if (currentChannels.length === 0) {
+          const channelsRes = await fetch(`/api/workspaces/${wsId}/channels`);
+          if (channelsRes.ok) {
+            const channelsData = await channelsRes.json();
+            currentChannels = channelsData.channels || [];
+            setWorkspaceChannels(currentChannels);
+          }
+        }
+
+        const mapped = rawPosts.map((p: any) => {
+          let uiStatus: 'queue' | 'draft' | 'sent' = 'draft';
+          if (p.status === 'PUBLISHED' || p.status === 'FAILED' || p.status === 'PENDING') {
+            uiStatus = 'sent';
+          } else if (p.status === 'SCHEDULED') {
+            uiStatus = 'queue';
+          }
+
+          const channelsList: string[] = [];
+          const channelTexts: Record<string, string> = {};
+
+          if (p.channelIds && Array.isArray(p.channelIds) && p.channelIds.length > 0) {
+            p.channelIds.forEach((cId: string) => {
+              channelsList.push(cId);
+              channelTexts[cId] = p.text;
+            });
+          } else {
+            let platformKeys: string[] = [];
+            try {
+              if (p.externalPostId) {
+                if (p.externalPostId.startsWith('{')) {
+                  const parsed = JSON.parse(p.externalPostId);
+                  platformKeys = Object.keys(parsed);
+                } else {
+                  platformKeys = ['linkedin'];
+                }
+              }
+            } catch (e) {
+              platformKeys = ['linkedin'];
+            }
+
+            if (platformKeys.length > 0) {
+              platformKeys.forEach((platform) => {
+                const chan = currentChannels.find((c: any) => c.platform === platform);
+                if (chan) {
+                  channelsList.push(chan.id);
+                  channelTexts[chan.id] = p.text;
+                }
+              });
+            }
+          }
+
+          if (channelsList.length === 0) {
+            const defaultChan = currentChannels.find((c: any) => c.platform === 'linkedin') || currentChannels[0];
+            if (defaultChan) {
+              channelsList.push(defaultChan.id);
+              channelTexts[defaultChan.id] = p.text;
+            } else {
+              channelsList.push('3');
+              channelTexts['3'] = p.text;
+            }
+          }
+
+          return {
+            id: p.id,
+            status: uiStatus,
+            channels: channelsList,
+            unifiedText: p.text,
+            channelTexts,
+            mediaUrls: p.mediaUrls || [],
+            scheduledDate: p.scheduledFor || p.publishedAt || null,
+            createdAt: p.createdAt,
+            tags: [],
+            errorLog: p.errorLog,
+            dbStatus: p.status,
+            reactionsCount: p.reactionsCount,
+            commentsCount: p.commentsCount,
+            impressionsCount: p.impressionsCount,
+            reachCount: p.reachCount,
+            engRate: p.engRate
+          };
+        });
+
+        setDbPosts(mapped);
+        if (!isCalendar) {
+          setTotalPosts(total);
+        }
+        
+        setPostsCache(prev => ({
+          ...prev,
+          [cacheKey]: { posts: mapped, total: isCalendar ? mapped.length : total, timestamp: Date.now() }
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to load posts:', err);
+    } finally {
+      if (!silent) {
+        setPostsLoading(false);
+      }
+    }
+  };
+
+  const fetchPostsAndChannels = async (page = currentPage, tab = activeTab, forceReload = false) => {
+    let activeWsId = workspaceId;
+    if (!activeWsId) {
+      activeWsId = await fetchWorkspaceAndChannels();
+    }
+    if (!activeWsId) {
+      setPostsLoading(false);
+      return;
+    }
+
+    const cacheKey = `${tab}-${page}-${viewMode}`;
+    const cachedData = postsCache[cacheKey];
+    
+    if (cachedData && !forceReload) {
+      setDbPosts(cachedData.posts);
+      setTotalPosts(cachedData.total);
+      setPostsLoading(false);
+      
+      // Silent background refresh
+      fetchPostsOnly(activeWsId, page, tab, cacheKey, true);
+      return;
+    }
+
+    if (!forceReload) {
+      setPostsLoading(true);
+    }
+    await fetchPostsOnly(activeWsId, page, tab, cacheKey, false);
+  };
+
+  // Initial mount load of workspace & channels
+  useEffect(() => {
+    fetchWorkspaceAndChannels();
+  }, []);
+
+  // Main posts fetching Effect
+  useEffect(() => {
+    fetchPostsAndChannels(currentPage, activeTab);
+  }, [channelId, currentPage, activeTab, viewMode]);
+
+  useEffect(() => {
+    const hasImminentOrPendingPosts = dbPosts.some(p => {
+      if (p.dbStatus === 'PENDING') return true;
+      if (p.dbStatus === 'SCHEDULED' && p.scheduledDate) {
+        const scheduledTime = new Date(p.scheduledDate).getTime();
+        const diffMs = scheduledTime - Date.now();
+        // Start polling if scheduled time is in the past (waiting for worker) or within next 2 minutes
+        return diffMs <= 120000;
+      }
+      return false;
+    });
+    
+    if (hasImminentOrPendingPosts !== isPollingActive) {
+      setIsPollingActive(hasImminentOrPendingPosts);
+    }
+  }, [dbPosts, isPollingActive]);
+
+  useEffect(() => {
+    if (!isPollingActive) return;
+
+    let intervalId: any = null;
+
+    const startPolling = () => {
+      if (!intervalId) {
+        fetchPostsAndChannels(currentPage, activeTab, true);
+        intervalId = setInterval(() => fetchPostsAndChannels(currentPage, activeTab, true), 30000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (intervalId) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      intervalId = setInterval(() => fetchPostsAndChannels(currentPage, activeTab, true), 30000);
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPollingActive, currentPage, activeTab]);
+
+
+  const resolveChannelPlatform = (id: string) => {
+    const found = workspaceChannels.find(c => c.id === id);
+    if (found) return found.platform;
+    if (id === '1') return 'instagram';
+    if (id === '2') return 'youtube';
+    return 'linkedin';
+  };
+
+  const getChannelColor = (id: string) => {
+    const platform = resolveChannelPlatform(id);
+    if (platform === 'instagram') return { bg: '#FFFFFF', border: '#E5E7EB', text: '#E1306C' };
+    if (platform === 'youtube') return { bg: '#FFFFFF', border: '#E5E7EB', text: '#FF0000' };
+    return { bg: '#FFFFFF', border: '#E5E7EB', text: '#0A66C2' };
+  };
+
+  const resolveChannelName = (id: string) => {
+    const found = workspaceChannels.find(c => c.id === id);
+    if (found) return found.username;
+    if (id === '1') return 'alex_creative';
+    if (id === '2') return 'Alex Rivera (YouTube)';
+    return 'Alex Rivera (LinkedIn)';
+  };
+
+  const resolveChannelAvatar = (id: string) => {
+    const found = workspaceChannels.find(c => c.id === id);
+    if (found) return found.profilePic;
+    return null;
+  };
 
   const handleScheduleConfirm = () => {
     if (schedulingPostId && selectedDate) {
@@ -251,9 +527,16 @@ function DashboardContent() {
     });
   };
 
-  const queuePosts = filterPostsByContext(posts.filter(p => p.status === 'queue'));
-  const draftPosts = filterPostsByContext(posts.filter(p => p.status === 'draft'));
-  const sentPosts = filterPostsByContext(posts.filter(p => p.status === 'sent'));
+  const allMergedPosts = [...dbPosts];
+  posts.forEach(localPost => {
+    if (!allMergedPosts.some(p => p.id === localPost.id)) {
+      allMergedPosts.push(localPost);
+    }
+  });
+
+  const queuePosts = filterPostsByContext(allMergedPosts.filter(p => p.status === 'queue'));
+  const draftPosts = filterPostsByContext(allMergedPosts.filter(p => p.status === 'draft'));
+  const sentPosts = filterPostsByContext(allMergedPosts.filter(p => p.status === 'sent'));
 
 
   const getTagName = (id: string) => tagMap[id]?.name || id;
@@ -300,7 +583,7 @@ function DashboardContent() {
                     <div className="flex -space-x-2">
                       {post.channels.map(ch => (
                         <div key={ch} className="w-7 h-7 rounded-full border-2 border-white bg-gray-50 flex items-center justify-center overflow-hidden">
-                           {getPlatformIcon(getChannelPlatform(ch))}
+                           {getPlatformIcon(resolveChannelPlatform(ch))}
                         </div>
                       ))}
                     </div>
@@ -312,6 +595,12 @@ function DashboardContent() {
                         <span>Created {new Date(post.createdAt).toLocaleDateString()}</span>
                       )}
                     </Text>
+                    {(post as any).dbStatus === 'PENDING' && (
+                      <Tag color="blue" icon={<LoadingOutlined spin />} className="rounded-full text-[10px] ml-2 border-none animate-pulse">Publishing...</Tag>
+                    )}
+                    {(post as any).dbStatus === 'FAILED' && (
+                      <Tag color="red" className="rounded-full text-[10px] ml-2 border-none">Failed to Publish</Tag>
+                    )}
                   </div>
                   <Text className="text-sm text-gray-800 line-clamp-2 block">
                     {Object.values(post.channelTexts).find(t => t?.trim()) || post.unifiedText || "No text content"}
@@ -348,20 +637,30 @@ function DashboardContent() {
                   >
                     View Details
                   </Button>
-                  <Dropdown menu={{ 
-                    items: [
-                      { key: 'edit', label: 'Edit', icon: <EditOutlined />, onClick: (e: any) => { e.domEvent.stopPropagation(); router.push(`/compose?postId=${post.id}`); } },
-                      { key: 'queue', label: 'Add Post to Queue', icon: <PushpinOutlined />, onClick: (e: any) => { e.domEvent.stopPropagation(); updatePost(post.id, { status: 'queue' }); } },
-                      { key: 'schedule', label: 'Schedule Post', icon: <CalendarOutlined />, onClick: (e: any) => {
-                        e.domEvent.stopPropagation();
-                        setSchedulingPostId(post.id);
-                        setIsScheduleModalOpen(true);
-                      }},
-                      { key: 'publish', label: 'Publish Now', icon: <SendOutlined />, onClick: (e: any) => { e.domEvent.stopPropagation(); updatePost(post.id, { status: 'sent' }); } },
-                      { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, onClick: (e: any) => { e.domEvent.stopPropagation(); deletePost(post.id); } }
-                    ] 
-                  }} trigger={['click']}>
-                    <Button type="text" icon={<MoreOutlined />} className="text-gray-400" onClick={(e) => e.stopPropagation()} />
+                  <Dropdown 
+                    disabled={(post as any).dbStatus === 'PENDING'}
+                    menu={{ 
+                      items: [
+                        { key: 'edit', label: 'Edit', icon: <EditOutlined />, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); router.push(`/compose?postId=${post.id}`); } },
+                        { key: 'queue', label: 'Add Post to Queue', icon: <PushpinOutlined />, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); updatePost(post.id, { status: 'queue' }); } },
+                        { key: 'schedule', label: 'Schedule Post', icon: <CalendarOutlined />, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => {
+                          e.domEvent.stopPropagation();
+                          setSchedulingPostId(post.id);
+                          setIsScheduleModalOpen(true);
+                        }},
+                        { key: 'publish', label: 'Publish Now', icon: <SendOutlined />, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); updatePost(post.id, { status: 'sent' }); } },
+                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); deletePost(post.id); } }
+                      ] 
+                    }} 
+                    trigger={['click']}
+                  >
+                    <Button 
+                      type="text" 
+                      icon={<MoreOutlined />} 
+                      className="text-gray-400" 
+                      disabled={(post as any).dbStatus === 'PENDING'}
+                      onClick={(e) => e.stopPropagation()} 
+                    />
                   </Dropdown>
                 </div>
               </div>
@@ -399,7 +698,7 @@ function DashboardContent() {
                     <div className="flex -space-x-2">
                       {post.channels.map(ch => (
                         <div key={ch} className="w-7 h-7 rounded-full border-2 border-white bg-gray-50 flex items-center justify-center overflow-hidden">
-                           {getPlatformIcon(getChannelPlatform(ch))}
+                           {getPlatformIcon(resolveChannelPlatform(ch))}
                         </div>
                       ))}
                     </div>
@@ -407,7 +706,13 @@ function DashboardContent() {
                     <Text type="secondary" className="text-xs">
                       Sent {new Date(post.scheduledDate || post.createdAt).toLocaleDateString()} at {new Date(post.scheduledDate || post.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </Text>
-                    <Tag color="green" className="rounded-full text-[10px] ml-1 border-none">Published</Tag>
+                    {(post as any).dbStatus === 'PENDING' ? (
+                      <Tag color="blue" icon={<LoadingOutlined spin />} className="rounded-full text-[10px] ml-1 border-none">Publishing...</Tag>
+                    ) : (post as any).dbStatus === 'FAILED' ? (
+                      <Tag color="red" className="rounded-full text-[10px] ml-2 border-none">Failed</Tag>
+                    ) : (
+                      <Tag color="green" className="rounded-full text-[10px] ml-1 border-none">Published</Tag>
+                    )}
                   </div>
                   <Text className="text-sm text-gray-800 line-clamp-2 block">
                     {Object.values(post.channelTexts).find(t => t?.trim()) || post.unifiedText || "No text content"}
@@ -425,10 +730,18 @@ function DashboardContent() {
                 {post.channels
                   .filter(ch => !channelId || ch === channelId)
                   .map(ch => {
-                  const analytics = generateMockAnalytics(post.id, ch);
                   const colors = getChannelColor(ch);
-                  const platform = getChannelPlatform(ch);
-                  const name = getChannelName(ch);
+                  const platform = resolveChannelPlatform(ch);
+                  const name = resolveChannelName(ch);
+                  const isLinkedin = platform === 'linkedin';
+                  const analytics = {
+                    reactions: post.reactionsCount ?? 0,
+                    comments: post.commentsCount ?? 0,
+                    engRate: post.engRate ?? '0.0',
+                    impressions: post.impressionsCount ?? 0,
+                    reach: post.reachCount ?? 0,
+                    views: post.viewsCount ?? 0
+                  };
 
                   return (
                     <div
@@ -501,6 +814,12 @@ function DashboardContent() {
                 })}
               </div>
 
+              {(post as any).dbStatus === 'FAILED' && (post as any).errorLog && (
+                <div className="mt-3 p-3 bg-red-50 rounded-xl border border-red-100 text-xs text-red-600 font-medium">
+                  <strong>Error details:</strong> {(post as any).errorLog}
+                </div>
+              )}
+
               {/* Bottom row: tags + actions */}
               <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-50">
                 <div className="flex flex-wrap gap-1.5">
@@ -511,12 +830,21 @@ function DashboardContent() {
                   ))}
                 </div>
                 <div className="flex items-center gap-2">
-                  <Dropdown menu={{ 
-                    items: [
-                      { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, onClick: () => deletePost(post.id) }
-                    ] 
-                  }} trigger={['click']}>
-                    <Button type="text" icon={<MoreOutlined />} className="text-gray-400" />
+                  <Dropdown 
+                    disabled={(post as any).dbStatus === 'PENDING'}
+                    menu={{ 
+                      items: [
+                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: () => deletePost(post.id) }
+                      ] 
+                    }} 
+                    trigger={['click']}
+                  >
+                    <Button 
+                      type="text" 
+                      icon={<MoreOutlined />} 
+                      className="text-gray-400" 
+                      disabled={(post as any).dbStatus === 'PENDING'}
+                    />
                   </Dropdown>
                 </div>
               </div>
@@ -527,8 +855,7 @@ function DashboardContent() {
     );
   };
 
-  const [activeTab, setActiveTab] = useState('queue');
-  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+
 
   const CalendarView = () => {
     const dateCellRender = (value: any) => {
@@ -578,7 +905,7 @@ function DashboardContent() {
                   <div className="flex -space-x-1">
                     {item.channels.map(ch => (
                       <div key={ch} className="w-5 h-5 rounded-md flex items-center justify-center bg-gray-50 border border-gray-100 scale-90">
-                         {getPlatformIcon(getChannelPlatform(ch))}
+                         {getPlatformIcon(resolveChannelPlatform(ch))}
                       </div>
                     ))}
                   </div>
@@ -703,27 +1030,27 @@ function DashboardContent() {
             )}
             <div>
               <Title level={4} className="!mb-0 !font-semibold text-gray-800">
-                {channelId ? getChannelName(channelId) : 'All Channels Content'}
+                {channelId ? resolveChannelName(channelId) : 'All Channels Content'}
               </Title>
-              {channelId && <Text className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{getChannelPlatform(channelId)} Queue</Text>}
+              {channelId && <Text className="text-[11px] text-gray-500 font-medium uppercase tracking-wider">{resolveChannelPlatform(channelId)} Queue</Text>}
             </div>
           </div>
           
           <div className="flex items-center gap-4">
-            <Radio.Group value={viewMode} onChange={(e) => setViewMode(e.target.value)} buttonStyle="solid" size="middle">
-              <Radio.Button value="list" className="flex items-center gap-2">
-                 <UnorderedListOutlined /> List
-              </Radio.Button>
-              <Radio.Button value="calendar" className="flex items-center gap-2">
-                 <CalendarOutlined /> Calendar
-              </Radio.Button>
-            </Radio.Group>
-            {!channelId && (
-              <Link href="/compose">
-                <Button className="font-medium text-gray-700 border-gray-300" icon={<PlusOutlined />}>New Post</Button>
-              </Link>
-            )}
-          </div>
+             <Radio.Group value={viewMode} onChange={(e) => handleViewModeChange(e.target.value as any)} buttonStyle="solid" size="middle">
+               <Radio.Button value="list" className="flex items-center gap-2">
+                  <UnorderedListOutlined /> List
+               </Radio.Button>
+               <Radio.Button value="calendar" className="flex items-center gap-2">
+                  <CalendarOutlined /> Calendar
+               </Radio.Button>
+             </Radio.Group>
+             {!channelId && (
+               <Link href="/compose">
+                 <Button className="font-medium text-gray-700 border-gray-300" icon={<PlusOutlined />}>New Post</Button>
+               </Link>
+             )}
+           </div>
         </div>
 
         {/* Tab Bar - Always visible */}
@@ -736,7 +1063,7 @@ function DashboardContent() {
             ].map(tab => (
               <div
                 key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() => handleTabChange(tab.key)}
                 className={`px-1 pb-3 mr-8 cursor-pointer text-base font-medium border-b-[3px] transition-colors ${
                   activeTab === tab.key
                     ? 'border-[#282828] text-gray-900 font-semibold'
@@ -852,6 +1179,18 @@ function DashboardContent() {
                 {activeTab === 'queue' && <PostList data={queuePosts} emptyTitle="No posts scheduled" />}
                 {activeTab === 'drafts' && <PostList data={draftPosts} emptyTitle="No drafts found" />}
                 {activeTab === 'sent' && <SentPostList data={sentPosts} />}
+                
+                {totalPosts > pageSize && (
+                  <div className="flex justify-center mt-8 mb-4">
+                    <Pagination
+                      current={currentPage}
+                      total={totalPosts}
+                      pageSize={pageSize}
+                      onChange={(page) => setCurrentPage(page)}
+                      showSizeChanger={false}
+                    />
+                  </div>
+                )}
               </>
             </div>
           )
@@ -905,7 +1244,7 @@ function DashboardContent() {
                    <div className="flex -space-x-2">
                       {previewPost.channels.map(ch => (
                         <div key={ch} className="w-8 h-8 rounded-full border-2 border-white bg-gray-50 flex items-center justify-center overflow-hidden">
-                           {getPlatformIcon(getChannelPlatform(ch))}
+                           {getPlatformIcon(resolveChannelPlatform(ch))}
                         </div>
                       ))}
                    </div>
@@ -919,6 +1258,7 @@ function DashboardContent() {
                 <Button 
                   icon={<EditOutlined />} 
                   className="rounded-lg font-bold text-gray-700"
+                  disabled={(previewPost as any).dbStatus === 'PENDING'}
                   onClick={() => router.push(`/compose?postId=${previewPost.id}`)}
                 >
                   Edit Post
@@ -933,7 +1273,7 @@ function DashboardContent() {
                       <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Mockup Preview</span>
                       <div className="flex gap-1">
                          {previewPost.channels.map(ch => (
-                           <span key={ch} className="opacity-40">{getPlatformIcon(getChannelPlatform(ch))}</span>
+                           <span key={ch} className="opacity-40">{getPlatformIcon(resolveChannelPlatform(ch))}</span>
                          ))}
                       </div>
                    </div>
@@ -952,8 +1292,8 @@ function DashboardContent() {
                    {/* Text Section */}
                    <div className="p-4">
                       <div className="flex items-center gap-2 mb-3">
-                         <Avatar size="small" icon={<UserOutlined />} />
-                         <span className="text-sm font-bold text-gray-900">Alex Rivera</span>
+                         <Avatar size="small" src={resolveChannelAvatar(previewPost.channels[0]) || undefined} icon={<UserOutlined />} />
+                         <span className="text-sm font-bold text-gray-900">{resolveChannelName(previewPost.channels[0])}</span>
                       </div>
                       <div className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap">
                          {Object.values(previewPost.channelTexts).find(t => t?.trim()) || previewPost.unifiedText || "No content"}

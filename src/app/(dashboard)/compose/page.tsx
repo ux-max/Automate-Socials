@@ -44,7 +44,9 @@ import {
   EditOutlined
 } from '@ant-design/icons';
 import Link from 'next/link';
-import { LinkedinIcon, InstagramIcon, YoutubeIcon } from '@/components/SocialIcons';
+import { LinkedinIcon, InstagramIcon, YoutubeIcon, GoogleIcon } from '@/components/SocialIcons';
+import { createSupabaseBrowserClient } from '@/lib/supabase-client';
+import MediaPickerModal from '@/components/MediaPickerModal';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 
@@ -55,7 +57,7 @@ const { TextArea } = Input;
 
 const EmojiPicker = nextDynamic(() => import('emoji-picker-react'), { ssr: false });
 
-const channels = [
+const MOCK_CHANNELS = [
   { id: '1', name: 'alex_creative', platform: 'instagram', icon: <InstagramIcon className="w-[1em] h-[1em]" />, color: '#E1306C', avatarBorder: '#E1306C' },
   { id: '2', name: 'Alex Rivera (YouTube)', platform: 'youtube', icon: <YoutubeIcon className="w-[1em] h-[1em]" />, color: '#FF0000', avatarBorder: '#FF0000' },
   { id: '3', name: 'Alex Rivera (LinkedIn)', platform: 'linkedin', icon: <LinkedinIcon className="w-[1em] h-[1em]" />, color: '#0A66C2', avatarBorder: '#0A66C2' },
@@ -82,12 +84,114 @@ function ComposeContent() {
   const searchParams = useSearchParams();
   const channelIdParam = searchParams.get('channelId');
   const scheduledAtParam = searchParams.get('scheduledAt');
+  const postId = searchParams.get('postId');
   const isSingleChannelMode = !!channelIdParam;
+
+  const supabase = createSupabaseBrowserClient();
 
   const [unifiedText, setUnifiedText] = useState('');
   const [channelTexts, setChannelTexts] = useState<Record<string, string>>({});
-  const [selectedChannels, setSelectedChannels] = useState<string[]>(['1', '2', '3']);
-  const [activePreview, setActivePreview] = useState('1');
+  const [selectedChannels, setSelectedChannels] = useState<string[]>([]);
+  const [activePreview, setActivePreview] = useState('');
+  const [channels, setChannels] = useState<any[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [channelsLoading, setChannelsLoading] = useState(true);
+
+  const [isMediaPickerOpen, setIsMediaPickerOpen] = useState(false);
+  const [mediaPickerTab, setMediaPickerTab] = useState('1');
+
+  const handleMediaSelected = (url: string) => {
+    if (isCustomizing && activePreview) {
+      const currentUrls = mediaUrls[activePreview] || [];
+      setMediaUrls({ ...mediaUrls, [activePreview]: [...currentUrls, url] });
+    } else {
+      setUnifiedMediaUrls([...unifiedMediaUrls, url]);
+    }
+  };
+
+  // Handle popup window OAuth closure
+  useEffect(() => {
+    const successParam = searchParams.get('success');
+    if (successParam === 'GoogleDriveConnected' || successParam === 'CanvaConnected') {
+      if (window.opener) {
+        try {
+          window.opener.postMessage(successParam, '*');
+        } catch (e) {
+          console.error(e);
+        }
+        window.close();
+      }
+    }
+  }, [searchParams]);
+
+  const handleCanvaClick = () => {
+    setMediaPickerTab('4');
+    setIsMediaPickerOpen(true);
+  };
+
+  useEffect(() => {
+    const fetchWorkspaceAndChannels = async () => {
+      try {
+        const syncRes = await fetch('/api/user/sync', { method: 'POST' });
+        if (!syncRes.ok) return;
+        const syncData = await syncRes.json();
+        
+        const workspace = syncData.user?.workspaces?.[0];
+        if (workspace) {
+          setWorkspaceId(workspace.id);
+          const channelsRes = await fetch(`/api/workspaces/${workspace.id}/channels`);
+          if (channelsRes.ok) {
+            const channelsData = await channelsRes.json();
+            const dbChs = channelsData.channels || [];
+            if (dbChs.length > 0) {
+              const mapped = dbChs.map((ch: any) => {
+                let platformColor = '#0A66C2';
+                let icon = null;
+                if (ch.platform === 'linkedin') {
+                  platformColor = '#0A66C2';
+                  icon = <LinkedinIcon className="w-[1em] h-[1em]" />;
+                } else if (ch.platform === 'instagram') {
+                  platformColor = '#E1306C';
+                  icon = <InstagramIcon className="w-[1em] h-[1em]" />;
+                } else if (ch.platform === 'youtube') {
+                  platformColor = '#FF0000';
+                  icon = <YoutubeIcon className="w-[1em] h-[1em]" />;
+                }
+                return {
+                  id: ch.id,
+                  name: ch.username,
+                  platform: ch.platform,
+                  icon,
+                  color: platformColor,
+                  avatarBorder: platformColor,
+                  profilePic: ch.profilePic,
+                };
+              });
+              setChannels(mapped);
+              
+              // Only override selected channels if we're not editing a post or channelId parameter is not set
+              if (!postId && !channelIdParam) {
+                setSelectedChannels(mapped.map((m: any) => m.id));
+                setActivePreview(mapped[0].id);
+              } else if (channelIdParam) {
+                // If single channel mode is requested via URL, select it
+                const exists = mapped.some((m: any) => m.id === channelIdParam);
+                if (exists) {
+                  setSelectedChannels([channelIdParam]);
+                  setActivePreview(channelIdParam);
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Error fetching workspace/channels:', err);
+      } finally {
+        setChannelsLoading(false);
+      }
+    };
+    fetchWorkspaceAndChannels();
+  }, [postId, channelIdParam]);
 
   useEffect(() => {
     if (channelIdParam) {
@@ -116,6 +220,10 @@ function ComposeContent() {
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiResult, setAiResult] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [aiGeneratedImage, setAiGeneratedImage] = useState('');
+  const [aiGeneratedCaption, setAiGeneratedCaption] = useState('');
+  const [aiGeneratedHashtags, setAiGeneratedHashtags] = useState<string[]>([]);
+  const [generateTextOption, setGenerateTextOption] = useState(true);
   const [activeCategory, setActiveCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -126,10 +234,16 @@ function ComposeContent() {
   const [reelOverlayText, setReelOverlayText] = useState('');
   const [storyLink, setStoryLink] = useState('');
   const [storyOverlayText, setStoryOverlayText] = useState('');
+  
+  // Google Business Profile States
+  const [googlePostType, setGooglePostType] = useState<'STANDARD' | 'EVENT' | 'OFFER'>('STANDARD');
+  const [googleOfferCoupon, setGoogleOfferCoupon] = useState('');
+  const [googleOfferTerms, setGoogleOfferTerms] = useState('');
+  const [googleEventTitle, setGoogleEventTitle] = useState('');
+  
   const [scheduledDate, setScheduledDate] = useState<any>(null);
   
   const router = useRouter();
-  const postId = searchParams.get('postId');
   const { addPost, updatePost, posts } = usePostStore();
 
   useEffect(() => {
@@ -151,12 +265,80 @@ function ComposeContent() {
     }
   }, [postId, posts]);
 
+  useEffect(() => {
+    if (!postId) {
+      const textParam = searchParams.get('text');
+      const mediaParam = searchParams.get('media');
+      if (textParam) {
+        setUnifiedText(decodeURIComponent(textParam));
+      }
+      if (mediaParam) {
+        const decodedMedia = decodeURIComponent(mediaParam);
+        setUnifiedMediaUrls(decodedMedia ? decodedMedia.split(',') : []);
+      }
+    }
+  }, [postId, searchParams]);
+
   const handleSavePost = (status: 'queue' | 'draft' | 'sent') => {
     const hasText = unifiedText.trim() || Object.values(channelTexts).some(t => t?.trim());
     const hasMedia = unifiedMediaUrls.length > 0 || Object.values(mediaUrls).some(m => m?.length > 0);
     
     if (!hasText && !hasMedia) {
       message.warning('Please add some content or media first');
+      return;
+    }
+
+    const targetText = isCustomizing 
+      ? (channelTexts[activePreview] || unifiedText) 
+      : unifiedText;
+      
+    const targetMedia = isCustomizing
+      ? (mediaUrls[activePreview] || unifiedMediaUrls)
+      : unifiedMediaUrls;
+
+    // Check if any selected channel is a real DB channel (not a mock ID '1', '2', '3')
+    const isRealPost = selectedChannels.length > 0 && !selectedChannels.some(id => ['1', '2', '3'].includes(id));
+
+    if (isRealPost && workspaceId) {
+      const loadingHide = message.loading(
+        status === 'sent' ? 'Publishing post...' : 'Saving post...',
+        0
+      );
+
+      fetch(`/api/workspaces/${workspaceId}/posts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: targetText,
+          mediaUrls: targetMedia,
+          status,
+          scheduledFor: scheduledDate ? (typeof scheduledDate === 'string' ? scheduledDate : scheduledDate.toISOString()) : null,
+          channelIds: selectedChannels,
+          instagramType: instagramType,
+          googlePostType,
+          googleOffer: googlePostType === 'OFFER' ? { couponCode: googleOfferCoupon, termsConditions: googleOfferTerms } : undefined,
+          googleEvent: googlePostType === 'EVENT' ? { title: googleEventTitle } : undefined,
+        }),
+      })
+        .then(async (res) => {
+          loadingHide();
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || 'Failed to submit post.');
+          }
+          message.success(
+            status === 'sent' 
+              ? 'Post successfully published!' 
+              : status === 'queue' 
+                ? 'Post added to schedule queue' 
+                : 'Post saved as draft'
+          );
+          router.push('/dashboard');
+        })
+        .catch((err) => {
+          loadingHide();
+          message.error(`Error: ${err.message}`);
+        });
       return;
     }
 
@@ -180,6 +362,10 @@ function ComposeContent() {
       createdAt: new Date().toISOString(),
       tags: selectedTags,
       instagramType: instagramType,
+      googlePostType,
+      googleOfferCoupon,
+      googleOfferTerms,
+      googleEventTitle,
     };
 
     if (postId) {
@@ -257,38 +443,6 @@ function ComposeContent() {
     if (selectedChannels.length > 0) setActivePreview(selectedChannels[0]);
   };
 
-  const compressImage = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      if (file.type.startsWith('video/')) {
-        // For videos, just store a small placeholder - videos are too large
-        resolve('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MDAiIGhlaWdodD0iMzAwIj48cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjMwMCIgZmlsbD0iIzFhMWExYSIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0ibWlkZGxlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmaWxsPSIjZmZmIiBmb250LXNpemU9IjQwIj7ilrbvuI88L3RleHQ+PC9zdmc+');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX = 800;
-          let w = img.width, h = img.height;
-          if (w > MAX || h > MAX) {
-            if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
-            else { w = Math.round(w * MAX / h); h = MAX; }
-          }
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d')!;
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.6));
-        };
-        img.onerror = reject;
-        img.src = reader.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, specificChannelId?: string) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -308,13 +462,40 @@ function ComposeContent() {
       return;
     }
 
-    // Compress images so they fit in localStorage
-    const urls = await Promise.all(files.map(f => compressImage(f)));
-    if (specificChannelId) {
-      const currentUrls = mediaUrls[specificChannelId] || [];
-      setMediaUrls({ ...mediaUrls, [specificChannelId]: [...currentUrls, ...urls] });
-    } else {
-      setUnifiedMediaUrls([...unifiedMediaUrls, ...urls]);
+    const uploadLoading = message.loading("Uploading media to cloud storage...", 0);
+    try {
+      const urls = await Promise.all(files.map(async (file) => {
+        const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+        const path = `public/${Date.now()}_${Math.random().toString(36).substring(2)}_${cleanName}`;
+        
+        const { data, error } = await supabase.storage
+          .from('post-media')
+          .upload(path, file);
+
+        if (error) {
+          throw new Error(`Failed to upload ${file.name}: ${error.message}`);
+        }
+
+        const { data: { publicUrl } } = supabase.storage
+          .from('post-media')
+          .getPublicUrl(path);
+
+        return publicUrl;
+      }));
+
+      uploadLoading();
+      message.success("Media uploaded successfully!");
+
+      if (specificChannelId) {
+        const currentUrls = mediaUrls[specificChannelId] || [];
+        setMediaUrls({ ...mediaUrls, [specificChannelId]: [...currentUrls, ...urls] });
+      } else {
+        setUnifiedMediaUrls([...unifiedMediaUrls, ...urls]);
+      }
+    } catch (err: any) {
+      uploadLoading();
+      message.error(err.message || "Failed to upload media.");
+      console.error(err);
     }
   };
 
@@ -332,6 +513,85 @@ function ComposeContent() {
     setNewTagName('');
     setIsTagModalOpen(false);
     message.success('Tag created successfully');
+  };
+
+  const handleGenerateAI = async () => {
+    if (!aiPrompt.trim()) {
+      message.warning('Please enter a prompt first.');
+      return;
+    }
+    if (!workspaceId) {
+      message.error('No workspace selected.');
+      return;
+    }
+
+    setIsGenerating(true);
+    setAiGeneratedImage('');
+    setAiGeneratedCaption('');
+    setAiGeneratedHashtags([]);
+
+    try {
+      const res = await fetch('/api/ai/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: aiPrompt,
+          generateText: generateTextOption,
+          workspaceId: workspaceId,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to generate assets');
+      }
+
+      if (data.mock) {
+        message.info('Running in Mock Mode (No OpenAI API key configured).');
+      } else if (data.imageFallback) {
+        message.warning('DALL-E is not supported on this API key. Live copy was generated with a relevant placeholder image.');
+      } else {
+        message.success('Assets successfully generated by AI!');
+      }
+
+      setAiGeneratedImage(data.imageUrl || '');
+      setAiGeneratedCaption(data.caption || '');
+      setAiGeneratedHashtags(data.hashtags || []);
+    } catch (error: any) {
+      console.error('AI Generation Error:', error);
+      message.error(error.message || 'An error occurred during AI asset generation.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleUseAIImage = () => {
+    if (!aiGeneratedImage) return;
+    if (isCustomizing && activePreview) {
+      const currentUrls = mediaUrls[activePreview] || [];
+      setMediaUrls({ ...mediaUrls, [activePreview]: [...currentUrls, aiGeneratedImage] });
+    } else {
+      setUnifiedMediaUrls([...unifiedMediaUrls, aiGeneratedImage]);
+    }
+    message.success('Generated image added to post!');
+  };
+
+  const handleUseAICaption = () => {
+    if (!aiGeneratedCaption) return;
+    const tagString = aiGeneratedHashtags.length > 0 
+      ? '\n\n' + aiGeneratedHashtags.map(h => h.startsWith('#') ? h : `#${h}`).join(' ') 
+      : '';
+    const fullText = aiGeneratedCaption + tagString;
+
+    if (isCustomizing && activePreview) {
+      setChannelTexts({ ...channelTexts, [activePreview]: fullText });
+    } else {
+      setUnifiedText(fullText);
+    }
+    message.success('Generated text added to post!');
   };
 
   const toggleTag = (tagId: string) => {
@@ -400,6 +660,7 @@ function ComposeContent() {
   const renderEditorToolbar = (platform?: string) => {
     const isInstagramSelected = selectedChannels.some(id => channels.find(c => c.id === id)?.platform === 'instagram');
     const isLinkedInSelected = selectedChannels.some(id => channels.find(c => c.id === id)?.platform === 'linkedin');
+    const isGoogleSelected = selectedChannels.some(id => channels.find(c => c.id === id)?.platform === 'google');
 
     const commonEmojis = ['🚀', '✨', '🔥', '❤️', '🙌', '💡', '✅', '📈', '🤝', '🎯', '🌟', '📱'];
     const commonHashtags = ['#Innovation', '#Marketing', '#Business', '#Growth', '#Tech', '#AI', '#Success', '#Startup'];
@@ -428,25 +689,34 @@ function ComposeContent() {
                 key: 'canva', 
                 label: 'Canva', 
                 icon: <img src="https://www.canva.com/favicon.ico" className="w-4 h-4" alt="Canva" />, 
-                onClick: () => message.info('Connecting to Canva...') 
+                onClick: handleCanvaClick
               },
               { 
                 key: 'unsplash', 
                 label: 'Unsplash', 
                 icon: <img src="https://unsplash.com/favicon.ico" className="w-4 h-4" alt="Unsplash" />, 
-                onClick: () => message.info('Searching Unsplash...') 
+                onClick: () => {
+                  setMediaPickerTab('1');
+                  setIsMediaPickerOpen(true);
+                } 
               },
               { 
                 key: 'gdrive', 
                 label: 'Google Drive', 
                 icon: <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" className="w-4 h-4" alt="Google Drive" />, 
-                onClick: () => message.info('Opening Google Drive...') 
+                onClick: () => {
+                  setMediaPickerTab('2');
+                  setIsMediaPickerOpen(true);
+                } 
               },
               { 
                 key: 'gphotos', 
                 label: 'Google Photos', 
                 icon: <img src="https://www.gstatic.com/images/branding/product/1x/photos_96dp.png" className="w-4 h-4" alt="Google Photos" />, 
-                onClick: () => message.info('Opening Google Photos...') 
+                onClick: () => {
+                  setMediaPickerTab('3');
+                  setIsMediaPickerOpen(true);
+                } 
               }
             ] 
           }} trigger={['click']}>
@@ -559,11 +829,11 @@ function ComposeContent() {
              </div>
            )}
 
-          {/* Instagram Format & Settings */}
-          {(platform === 'instagram' || (!platform && isInstagramSelected)) && (
+          {/* Facebook & Instagram Format & Settings */}
+          {(platform === 'instagram' || platform === 'facebook' || (!platform && (isInstagramSelected || selectedChannels.some(id => channels.find(c => c.id === id)?.platform === 'facebook')))) && (
             <div className="flex items-center gap-3 border-l border-gray-200 pl-4 ml-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Instagram:</span>
+                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Format:</span>
                 <Dropdown menu={{ 
                   items: [
                     { key: 'reel', label: 'Reel', onClick: () => setInstagramType('reel') },
@@ -711,6 +981,76 @@ function ComposeContent() {
             </div>
           )}
 
+          {/* Google Business Profile Settings */}
+          {(platform === 'google' || (!platform && isGoogleSelected)) && (
+            <div className="flex items-center gap-3 border-l border-gray-200 pl-4 ml-2">
+               <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Google:</span>
+                  <Dropdown menu={{ 
+                    items: [
+                      { key: 'STANDARD', label: 'Standard', onClick: () => setGooglePostType('STANDARD') },
+                      { key: 'EVENT', label: 'Event', onClick: () => setGooglePostType('EVENT') },
+                      { key: 'OFFER', label: 'Offer', onClick: () => setGooglePostType('OFFER') }
+                    ] 
+                  }} trigger={['click']}>
+                    <Button size="small" className="text-[10px] h-6 px-2 rounded-md bg-blue-50 border-blue-100 text-blue-600 font-bold uppercase tracking-wider flex items-center gap-1 hover:bg-blue-100">
+                      {googlePostType} <DownOutlined className="text-[8px]" />
+                    </Button>
+                  </Dropdown>
+               </div>
+               
+               {googlePostType === 'OFFER' && (
+                 <Popover 
+                   content={
+                     <div className="p-1 w-64">
+                       <Input 
+                         placeholder="Coupon Code (Optional)" 
+                         value={googleOfferCoupon}
+                         onChange={(e) => setGoogleOfferCoupon(e.target.value)}
+                         className="rounded-lg mb-2"
+                       />
+                       <TextArea 
+                         placeholder="Terms & Conditions (Optional)" 
+                         value={googleOfferTerms}
+                         onChange={(e) => setGoogleOfferTerms(e.target.value)}
+                         rows={3}
+                         className="rounded-lg"
+                       />
+                     </div>
+                   } 
+                   trigger="click" 
+                   title="Offer Details"
+                 >
+                   <Tooltip title="Offer Details">
+                     <TagOutlined className={`text-lg cursor-pointer transition-colors ${googleOfferCoupon || googleOfferTerms ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
+                   </Tooltip>
+                 </Popover>
+               )}
+
+               {googlePostType === 'EVENT' && (
+                 <Popover 
+                   content={
+                     <div className="p-1 w-64">
+                       <Input 
+                         placeholder="Event Title" 
+                         value={googleEventTitle}
+                         onChange={(e) => setGoogleEventTitle(e.target.value)}
+                         className="rounded-lg"
+                       />
+                       {/* Note: In a full app we'd add DatePickers for event start/end here */}
+                     </div>
+                   } 
+                   trigger="click" 
+                   title="Event Details"
+                 >
+                   <Tooltip title="Event Details">
+                     <FileTextOutlined className={`text-lg cursor-pointer transition-colors ${googleEventTitle ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
+                   </Tooltip>
+                 </Popover>
+               )}
+            </div>
+          )}
+
           {/* YouTube Settings */}
           {(platform === 'youtube' || (!platform && selectedChannels.some(id => channels.find(c => c.id === id)?.platform === 'youtube'))) && (
             <div className="flex items-center gap-3 border-l border-gray-200 pl-4 ml-2">
@@ -853,15 +1193,118 @@ function ComposeContent() {
     const hasText = !!textContent;
     const displayHtml = hasText ? textContent : <span className="text-gray-400">See your post's preview here</span>;
 
-    if (activeChannelObj?.platform === 'linkedin') {
+    if (activeChannelObj?.platform === 'linkedin' || activeChannelObj?.platform === 'facebook') {
+      const isFb = activeChannelObj?.platform === 'facebook';
+
+      // Facebook Story Preview
+      if (isFb && instagramType === 'story') {
+        const mediaToDisplay = currentMedia[activeMediaIndexes[targetId] || 0];
+        return (
+          <div className="w-[300px] aspect-[9/16] bg-gray-200 rounded-xl shadow-sm border border-gray-200 relative overflow-hidden flex flex-col mx-auto mb-8">
+            {mediaToDisplay ? (
+              <img src={mediaToDisplay} className="absolute inset-0 w-full h-full object-cover" alt="story media" />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center text-gray-400">Facebook Story Preview</div>
+            )}
+            <div className="absolute top-0 left-0 right-0 p-4 flex items-center gap-2 z-10">
+              <div className="flex-1 h-0.5 bg-white/40 rounded-full overflow-hidden"><div className="w-1/3 h-full bg-white"></div></div>
+            </div>
+            <div className="absolute top-6 left-4 flex items-center gap-2 z-10">
+              <Avatar size={32} src={activeChannelObj?.profilePic || undefined} icon={<UserOutlined />} className="border border-white/20" />
+              <span className="text-white font-bold text-xs shadow-sm">{activeChannelObj?.name || 'Facebook Page'}</span>
+              <span className="text-white/60 text-[10px]">Just now</span>
+            </div>
+            <div className="absolute bottom-4 left-4 right-4 flex items-center gap-4 z-10">
+              <div className="flex-1 h-10 rounded-full border border-white/40 bg-black/20 flex items-center px-4 text-white text-xs">Send message...</div>
+              <HeartOutlined className="text-white text-2xl" />
+              <SendOutlined className="text-white text-2xl" />
+            </div>
+
+            {/* Story Text Overlay */}
+            {storyOverlayText && (
+               <div className="absolute top-[40%] left-1/2 -translate-x-1/2 z-20 w-[80%] text-center">
+                  <div className="text-white font-bold text-2xl drop-shadow-lg leading-tight">
+                    {storyOverlayText}
+                  </div>
+               </div>
+            )}
+
+            {/* Story Link Sticker */}
+            {storyLink && (
+               <div className="absolute top-[60%] left-1/2 -translate-x-1/2 z-20">
+                  <div className="bg-white/95 backdrop-blur-sm px-5 py-2.5 rounded-2xl flex items-center gap-2 shadow-xl border border-white animate-bounce-subtle">
+                     <div className="w-6 h-6 rounded-full bg-blue-50 flex items-center justify-center">
+                        <LinkOutlined className="text-blue-500 text-[10px]" />
+                     </div>
+                     <span className="text-blue-600 font-black text-sm tracking-wider uppercase">LINK</span>
+                  </div>
+               </div>
+            )}
+          </div>
+        );
+      }
+
+      // Facebook Reel Preview
+      if (isFb && instagramType === 'reel') {
+        return (
+          <div className="w-[300px] aspect-[9/16] bg-gray-900 rounded-xl shadow-sm border border-gray-200 relative overflow-hidden flex flex-col mx-auto mb-8">
+             {/* Header */}
+             <div className="absolute top-0 left-0 right-0 p-4 flex justify-between items-center z-10 bg-gradient-to-b from-black/50 to-transparent">
+               <Text className="text-white font-bold text-lg">Facebook Reels</Text>
+               <CameraOutlined className="text-white text-xl" />
+             </div>
+             
+             {/* Media Placeholder */}
+             <div className="flex-1 bg-gray-800 flex items-center justify-center text-gray-500 relative">
+               {currentMedia[activeMediaIndexes[targetId] || 0] ? (
+                 <img src={currentMedia[activeMediaIndexes[targetId] || 0]} className="absolute inset-0 w-full h-full object-cover" alt="reel media" />
+               ) : (
+                 <span>No media attached</span>
+               )}
+               
+               {/* Reel Text Overlay */}
+               {reelOverlayText && (
+                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-[80%]">
+                   <div className="text-white text-center font-bold text-xl drop-shadow-md">
+                     {reelOverlayText}
+                   </div>
+                 </div>
+               )}
+             </div>
+
+             {/* Overlays */}
+             <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-end">
+                <div className="flex-1 mr-12 text-white">
+                   <div className="flex items-center gap-2 mb-2">
+                      <Avatar size={32} src={activeChannelObj?.profilePic || undefined} icon={<UserOutlined />} />
+                      <span className="font-semibold text-sm">{activeChannelObj?.name || 'Facebook Page'}</span>
+                      <Button size="small" className="bg-transparent border-white text-white text-[10px] h-6 rounded-md">Follow</Button>
+                   </div>
+                   <div className="text-sm line-clamp-2">
+                     {displayHtml}
+                   </div>
+                </div>
+             </div>
+             
+             {/* Right Column Icons */}
+             <div className="absolute bottom-4 right-4 flex flex-col items-center gap-4 text-white">
+                <div className="flex flex-col items-center gap-1"><LikeOutlined className="text-2xl" /> <span className="text-xs">0</span></div>
+                <div className="flex flex-col items-center gap-1"><MessageOutlined className="text-2xl" /> <span className="text-xs">0</span></div>
+                <div className="flex flex-col items-center gap-1"><SendOutlined className="text-xl" /></div>
+                <div className="flex flex-col items-center gap-1"><EllipsisOutlined className="text-2xl" /></div>
+             </div>
+          </div>
+        );
+      }
+
       return (
         <div className="w-full bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
            <div className="flex items-center gap-3 mb-3">
-              <Avatar size={48} className="bg-gray-100 text-gray-400" icon={<UserOutlined />} />
+              <Avatar size={48} src={activeChannelObj?.profilePic || undefined} className="bg-gray-100 text-gray-400 border border-gray-100" icon={<UserOutlined />} />
               <div>
-                <div className="font-bold text-[15px] leading-tight text-gray-900">Alex Rivera</div>
-                <div className="text-xs text-gray-500">Business Coach • 1st</div>
-                <div className="text-xs text-gray-400 flex items-center gap-1">1h • <GlobalOutlined className="text-[10px]" /></div>
+                <div className="font-bold text-[15px] leading-tight text-gray-900">{activeChannelObj?.name || (isFb ? 'Facebook Page' : 'LinkedIn User')}</div>
+                <div className="text-xs text-gray-500">{isFb ? 'Facebook Page' : 'LinkedIn Member • 1st'}</div>
+                <div className="text-xs text-gray-400 flex items-center gap-1">{isFb ? 'Just now' : '1h'} • <GlobalOutlined className="text-[10px]" /></div>
               </div>
               <div className="ml-auto"><EllipsisOutlined className="text-xl text-gray-500" /></div>
            </div>
@@ -1162,6 +1605,68 @@ function ComposeContent() {
       );
     }
 
+    if (activeChannelObj?.platform === 'google') {
+      return (
+        <div className="w-full bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4 font-sans">
+           <div className="flex items-center gap-3 mb-3">
+              <Avatar size={40} src={activeChannelObj?.profilePic || undefined} className="bg-blue-100 text-blue-600 border border-blue-50" icon={<UserOutlined />} />
+              <div>
+                <div className="font-bold text-[14px] leading-tight text-gray-900">{activeChannelObj?.name || 'Google Business User'}</div>
+                <div className="text-xs text-gray-500">{new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</div>
+              </div>
+              <div className="ml-auto"><GoogleIcon className="w-5 h-5 text-gray-800" /></div>
+           </div>
+           
+           {/* Optional: Event or Offer details header */}
+           {googlePostType === 'EVENT' && (
+             <div className="bg-blue-50 text-blue-800 px-3 py-2 rounded-lg mb-3 text-sm font-semibold flex items-center gap-2">
+               <span className="text-xl">📅</span> {googleEventTitle || 'Event Title'}
+             </div>
+           )}
+           {googlePostType === 'OFFER' && (
+             <div className="bg-green-50 border border-green-200 px-3 py-2 rounded-lg mb-3">
+                <div className="text-green-800 text-sm font-bold flex items-center gap-2"><span className="text-xl">🏷️</span> Special Offer</div>
+                {googleOfferCoupon && <div className="mt-1 text-xs text-gray-600"><span className="font-semibold">Code:</span> <span className="bg-white px-2 py-0.5 rounded border border-gray-200 font-mono">{googleOfferCoupon}</span></div>}
+             </div>
+           )}
+
+           {/* Media */}
+           {currentMedia.length > 0 && (
+             <div className="relative w-full aspect-video bg-gray-100 mb-3 rounded-lg overflow-hidden border border-gray-100 group">
+               <img 
+                 src={currentMedia[activeMediaIndexes[targetId] || 0]} 
+                 className="w-full h-full object-cover" 
+                 alt="post media" 
+               />
+               {currentMedia.length > 1 && (
+                 <div className="absolute bottom-2 right-2 bg-black/60 text-white px-2 py-1 rounded text-[10px] font-bold z-10">
+                   { (activeMediaIndexes[targetId] || 0) + 1 } / { currentMedia.length }
+                 </div>
+               )}
+             </div>
+           )}
+
+           {/* Text */}
+           <div className="text-sm text-gray-800 whitespace-pre-wrap mb-3 leading-relaxed">
+              {displayHtml}
+           </div>
+
+           {/* Offer Terms */}
+           {googlePostType === 'OFFER' && googleOfferTerms && (
+             <div className="text-[10px] text-gray-500 mt-2 pt-2 border-t border-gray-100">
+               <span className="font-bold">Terms:</span> {googleOfferTerms}
+             </div>
+           )}
+
+           <div className="flex justify-between items-center mt-4 pt-3 border-t border-gray-100">
+              <Button type="primary" ghost className="rounded-full px-6 font-medium text-blue-600 border-blue-600">
+                {googlePostType === 'OFFER' ? 'Redeem Offer' : googlePostType === 'EVENT' ? 'Learn More' : 'Learn More'}
+              </Button>
+           </div>
+        </div>
+      );
+    }
+
     return null;
   };
 
@@ -1250,20 +1755,26 @@ function ComposeContent() {
           <div className="flex-1 flex flex-col bg-white overflow-hidden border-r border-gray-100">
             {/* Avatars Header - Fixed - Hide if single channel mode */}
             {!isSingleChannelMode && (
-              <div className="flex gap-3 px-6 py-4 border-b border-gray-100 bg-white shadow-sm z-10">
-                {channels.map(channel => {
-                  const isSelected = selectedChannels.includes(channel.id);
-                  return (
-                    <div key={channel.id} onClick={() => toggleChannel(channel.id)} className="relative cursor-pointer transition-transform hover:scale-105">
-                      <div className={`w-12 h-12 rounded-full flex items-center justify-center border-2 ${isSelected ? '' : 'opacity-40 grayscale border-gray-200'}`} style={{ borderColor: isSelected ? channel.avatarBorder : '' }}>
-                          <Avatar size={40} icon={<UserOutlined />} className="bg-gray-200 text-gray-500" />
+              <div className="flex gap-3 px-6 py-4 border-b border-gray-100 bg-white shadow-sm z-10 items-center justify-between">
+                {channels.length > 0 ? (
+                  channels.map(channel => {
+                    const isSelected = selectedChannels.includes(channel.id);
+                    return (
+                      <div key={channel.id} onClick={() => toggleChannel(channel.id)} className="relative cursor-pointer transition-transform hover:scale-105">
+                        <div className={`w-12 h-12 rounded-full flex items-center justify-center border-2 ${isSelected ? '' : 'opacity-40 grayscale border-gray-200'}`} style={{ borderColor: isSelected ? channel.avatarBorder : '' }}>
+                            <Avatar size={40} icon={<UserOutlined />} className="bg-gray-200 text-gray-500" />
+                        </div>
+                        <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-[10px] transition-colors ${isSelected ? 'text-white' : 'text-gray-400'}`} style={{ backgroundColor: isSelected ? channel.color : '#E5E7EB' }}>
+                          {channel.icon}
+                        </div>
                       </div>
-                      <div className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-[10px] transition-colors ${isSelected ? 'text-white' : 'text-gray-400'}`} style={{ backgroundColor: isSelected ? channel.color : '#E5E7EB' }}>
-                        {channel.icon}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                ) : (
+                  <span className="text-sm text-gray-400 font-medium">
+                    No active channels found. Please connect a social channel from your dashboard first.
+                  </span>
+                )}
               </div>
             )}
  
@@ -1387,73 +1898,128 @@ function ComposeContent() {
                   <div className="p-6 border-b border-gray-50 flex flex-col gap-4">
                     <div className="flex justify-between items-center">
                       <Title level={5} className="!mb-0 flex items-center gap-2">
-                        AI Assistant
+                        AI Creative Suite 🪄
                       </Title>
                       <Button type="text" size="small" icon={<CloseOutlined />} onClick={() => setIsAIOpen(false)} />
                     </div>
                     <div className="bg-purple-50 p-4 rounded-xl border border-purple-100 mb-2">
                       <Text className="text-purple-700 text-sm">
-                        Tell me what you want to write about, and I'll help you craft the perfect post! ✨
+                        Describe the image you want to create. We can also write your post copy and hashtags matching it!
                       </Text>
                     </div>
                     <TextArea 
-                      placeholder="e.g. Write a professional post about our new AI features launch..."
-                      className="rounded-xl border-gray-200 min-h-[120px] focus:border-purple-400"
+                      placeholder="e.g. A futuristic office space with digital screens and neon lights, highly detailed, 3d render..."
+                      className="rounded-xl border-gray-200 min-h-[100px] focus:border-purple-400"
                       value={aiPrompt}
                       onChange={e => setAiPrompt(e.target.value)}
                     />
+                    <div className="flex items-center gap-2">
+                      <Checkbox 
+                        checked={generateTextOption} 
+                        onChange={e => setGenerateTextOption(e.target.checked)}
+                      >
+                        Write matching post caption & hashtags
+                      </Checkbox>
+                    </div>
                     <Button 
                       className="ai-button-sparkle w-full h-10 rounded-xl font-bold text-gray-800 shadow-sm border-gray-200"
                       loading={isGenerating}
-                      onClick={() => {
-                        setIsGenerating(true);
-                        setTimeout(() => {
-                          setAiResult(`🚀 Exciting times ahead! We've just integrated some powerful new AI features into our workflow.\n\nKey Highlights:\n✨ Seamless content generation\n✨ Smart templates library\n✨ Automated multi-channel publishing\n\nHow are you using AI in your business? Let's chat in the comments! #AI #Innovation #SocialMedia`);
-                          setIsGenerating(false);
-                        }, 1500);
-                      }}
+                      onClick={handleGenerateAI}
                     >
-                      Generate Content
+                      Generate Assets with AI
                     </Button>
                   </div>
 
                   <div className="flex-1 overflow-y-auto p-6 bg-[#F9FAFB] custom-scrollbar">
-                    {aiResult ? (
-                      <div className="bg-white border-2 border-[#A3E6A1] rounded-2xl p-6 shadow-sm animate-in zoom-in-95 duration-300 relative">
-                        <div className="absolute -top-3 -right-3 bg-[#A3E6A1] text-gray-800 text-[10px] font-bold px-2 py-1 rounded-md shadow-sm">AI SUGGESTION</div>
-                        <Text className="text-[15px] leading-relaxed text-gray-800 whitespace-pre-wrap">
-                          {aiResult}
-                        </Text>
-                        <div className="flex gap-3 mt-6">
-                          <Button 
-                            type="primary" 
-                            className="flex-1 bg-[#282828] hover:bg-[#404040] border-none rounded-xl h-10 font-bold"
-                            onClick={() => {
-                              if (isCustomizing) {
-                                setChannelTexts({ ...channelTexts, [activePreview]: aiResult });
-                              } else {
-                                setUnifiedText(aiResult);
-                              }
-                              setIsAIOpen(false);
-                            }}
-                          >
-                            Use This Content
-                          </Button>
-                          <Button 
-                            className="rounded-xl h-10 border-gray-200 text-gray-600 font-medium"
-                            onClick={() => {
-                              setAiResult('');
-                              setAiPrompt('');
-                            }}
-                          >
-                            Reset
-                          </Button>
-                        </div>
+                    {isGenerating ? (
+                      <div className="flex flex-col items-center justify-center h-full text-center py-10">
+                        <div className="text-3xl animate-bounce mb-4">🪄</div>
+                        <Text strong className="text-purple-700 block">AI is working its magic...</Text>
+                        <Text className="text-gray-400 text-xs mt-1">Generating your custom image & writing content (may take 5-10s)</Text>
+                      </div>
+                    ) : (aiGeneratedImage || aiGeneratedCaption) ? (
+                      <div className="flex flex-col gap-6 animate-in zoom-in-95 duration-300">
+                        
+                        {/* Generated Image Card */}
+                        {aiGeneratedImage && (
+                          <div className="bg-white border border-gray-150 rounded-2xl overflow-hidden shadow-sm">
+                            <div className="p-4 bg-gray-50 border-b border-gray-100 flex justify-between items-center">
+                              <Text strong className="text-gray-700 text-[13px]">AI-GENERATED IMAGE</Text>
+                            </div>
+                            <div className="p-4 flex flex-col gap-4">
+                              <div className="relative aspect-video w-full rounded-lg overflow-hidden border border-gray-100 bg-gray-50 flex items-center justify-center">
+                                <img 
+                                  src={aiGeneratedImage} 
+                                  alt="AI Generated" 
+                                  className="object-cover w-full h-full"
+                                  onError={(e) => {
+                                    (e.target as any).src = 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1024&auto=format&fit=crop';
+                                  }}
+                                />
+                              </div>
+                              <Button 
+                                type="primary"
+                                icon={<PlusOutlined />}
+                                className="w-full bg-[#282828] hover:bg-[#404040] border-none rounded-xl h-10 font-bold"
+                                onClick={handleUseAIImage}
+                              >
+                                Insert Image Into Post
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Generated Copy Card */}
+                        {aiGeneratedCaption && (
+                          <div className="bg-white border border-gray-150 rounded-2xl overflow-hidden shadow-sm">
+                            <div className="p-4 bg-gray-50 border-b border-gray-100 flex justify-between items-center">
+                              <Text strong className="text-gray-700 text-[13px]">AI-WRITTEN CAPTION</Text>
+                            </div>
+                            <div className="p-4 flex flex-col gap-4">
+                              <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
+                                <Text className="text-[14px] leading-relaxed text-gray-800 whitespace-pre-wrap">
+                                  {aiGeneratedCaption}
+                                </Text>
+                                {aiGeneratedHashtags.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-gray-100">
+                                    {aiGeneratedHashtags.map(tag => (
+                                      <Tag key={tag} color="purple" className="m-0 rounded-md font-medium">
+                                        {tag.startsWith('#') ? tag : `#${tag}`}
+                                      </Tag>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              <Button 
+                                type="primary"
+                                icon={<FileTextOutlined />}
+                                className="w-full bg-[#282828] hover:bg-[#404040] border-none rounded-xl h-10 font-bold"
+                                onClick={handleUseAICaption}
+                              >
+                                Insert Copy Into Post
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Clear Options */}
+                        <Button 
+                          danger
+                          className="rounded-xl h-10 font-medium"
+                          onClick={() => {
+                            setAiGeneratedImage('');
+                            setAiGeneratedCaption('');
+                            setAiGeneratedHashtags([]);
+                            setAiPrompt('');
+                          }}
+                        >
+                          Clear AI Creative Suite
+                        </Button>
                       </div>
                     ) : (
-                      <div className="flex flex-col items-center justify-center h-full text-center opacity-40">
+                      <div className="flex flex-col items-center justify-center h-full text-center opacity-40 py-20">
                          <div className="text-4xl mb-4">🪄</div>
-                         <Text className="text-gray-500 font-medium">Input your idea above and let the magic happen!</Text>
+                         <Text className="text-gray-500 font-medium">Describe your visual idea above to generate custom images and copies!</Text>
                       </div>
                     )}
                   </div>
@@ -1615,6 +2181,12 @@ function ComposeContent() {
           </div>
         </div>
       </Modal>
+      <MediaPickerModal
+        isOpen={isMediaPickerOpen}
+        onClose={() => setIsMediaPickerOpen(false)}
+        onMediaSelected={handleMediaSelected}
+        defaultTab={mediaPickerTab}
+      />
     </div>
   );
 }

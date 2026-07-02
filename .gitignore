@@ -34,3 +34,36 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local logs
+*.log
+
+# local tunnels and config dumps
+*.txt
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+
+# scratch directories and local debug/migration scripts
+/scratch/
+/check_posts.js
+/check_posts_pg.js
+/check_published_at.js
+/cleanup_replies.ts
+/debug_fb_token.js
+/debug_google.ts
+/fix_db.js
+/fix_post_channels.ts
+/insert_test_comment.js
+/manual_connect_ig.ts
+/prisma.config.ts
+/query_db_direct.js
+/run_tunnel.js
+/sync_ig_profiles.ts
+/test_comments_db.js
+/test_ig_api.js
+/test_ig_insights.js
+/test_manual_ig.js
+/test_published_at.js
+

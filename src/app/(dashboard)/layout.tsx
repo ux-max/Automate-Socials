@@ -318,7 +318,11 @@ export default function DashboardLayout({
 
       <Layout className="bg-transparent" style={{ padding: isSettingsPage ? 0 : '16px' }}>
         <Content
-          className="bg-white overflow-y-auto"
+          className={`bg-white ${
+            pathname === '/dashboard' || pathname === '/ideas' || pathname === '/community' || pathname === '/analytics'
+              ? 'overflow-hidden'
+              : 'overflow-y-auto'
+          }`}
           style={{
             height: isSettingsPage ? '100vh' : 'calc(100vh - 32px)',
             borderRadius: isSettingsPage ? 0 : '16px',

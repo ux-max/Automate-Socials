@@ -6,7 +6,7 @@ import { useState, useRef, useEffect, Suspense } from 'react';
 import nextDynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { usePostStore, Post } from '@/store/postStore';
-import { Typography, Button, Input, Checkbox, Avatar, Dropdown, DatePicker, Popover, Tooltip, message, Modal, Tag } from 'antd';
+import { Typography, Button, Input, Checkbox, Avatar, Dropdown, DatePicker, TimePicker, Popover, Tooltip, message, Modal, Tag, Select } from 'antd';
 import type { MenuProps } from 'antd';
 import { 
   TagOutlined, 
@@ -41,7 +41,8 @@ import {
   LinkOutlined,
   VideoCameraOutlined,
   PlayCircleFilled,
-  EditOutlined
+  EditOutlined,
+  CalendarOutlined
 } from '@ant-design/icons';
 import Link from 'next/link';
 import { LinkedinIcon, InstagramIcon, YoutubeIcon, GoogleIcon } from '@/components/SocialIcons';
@@ -241,6 +242,19 @@ function ComposeContent() {
   const [googleOfferTerms, setGoogleOfferTerms] = useState('');
   const [googleEventTitle, setGoogleEventTitle] = useState('');
   
+  const [googleCtaType, setGoogleCtaType] = useState<string>('LEARN_MORE');
+  const [googleCtaUrl, setGoogleCtaUrl] = useState<string>('');
+  
+  const [googleEventStartDate, setGoogleEventStartDate] = useState('');
+  const [googleEventStartTime, setGoogleEventStartTime] = useState('09:00');
+  const [googleEventEndDate, setGoogleEventEndDate] = useState('');
+  const [googleEventEndTime, setGoogleEventEndTime] = useState('18:00');
+
+  const [googleOfferStartDate, setGoogleOfferStartDate] = useState('');
+  const [googleOfferStartTime, setGoogleOfferStartTime] = useState('09:00');
+  const [googleOfferEndDate, setGoogleOfferEndDate] = useState('');
+  const [googleOfferEndTime, setGoogleOfferEndTime] = useState('18:00');
+  
   const [scheduledDate, setScheduledDate] = useState<any>(null);
   
   const router = useRouter();
@@ -258,6 +272,34 @@ function ComposeContent() {
         setScheduledDate(post.scheduledDate ? dayjs(post.scheduledDate) : null);
         setSelectedTags(post.tags || []);
         setInstagramType(post.instagramType || 'reel');
+        setGooglePostType((post.googlePostType as any) || 'STANDARD');
+        
+        // Restore custom fields if present
+        if (post.googleOffer) {
+          const offer = typeof post.googleOffer === 'string' ? JSON.parse(post.googleOffer) : post.googleOffer;
+          setGoogleOfferCoupon(offer.couponCode || '');
+          setGoogleOfferTerms(offer.termsConditions || '');
+          setGoogleOfferStartDate(offer.startDate || '');
+          setGoogleOfferStartTime(offer.startTime || '09:00');
+          setGoogleOfferEndDate(offer.endDate || '');
+          setGoogleOfferEndTime(offer.endTime || '18:00');
+        }
+        
+        if (post.googleEvent) {
+          const event = typeof post.googleEvent === 'string' ? JSON.parse(post.googleEvent) : post.googleEvent;
+          setGoogleEventTitle(event.title || '');
+          setGoogleEventStartDate(event.startDate || '');
+          setGoogleEventStartTime(event.startTime || '09:00');
+          setGoogleEventEndDate(event.endDate || '');
+          setGoogleEventEndTime(event.endTime || '18:00');
+        }
+
+        if (post.googleCta) {
+          const cta = typeof post.googleCta === 'string' ? JSON.parse(post.googleCta) : post.googleCta;
+          setGoogleCtaType(cta.ctaType || 'LEARN_MORE');
+          setGoogleCtaUrl(cta.ctaUrl || '');
+        }
+
         if (post.channels && post.channels.length > 0) {
           setActivePreview(post.channels[0]);
         }
@@ -316,8 +358,25 @@ function ComposeContent() {
           channelIds: selectedChannels,
           instagramType: instagramType,
           googlePostType,
-          googleOffer: googlePostType === 'OFFER' ? { couponCode: googleOfferCoupon, termsConditions: googleOfferTerms } : undefined,
-          googleEvent: googlePostType === 'EVENT' ? { title: googleEventTitle } : undefined,
+          googleOffer: googlePostType === 'OFFER' ? {
+            couponCode: googleOfferCoupon,
+            termsConditions: googleOfferTerms,
+            startDate: googleOfferStartDate,
+            startTime: googleOfferStartTime,
+            endDate: googleOfferEndDate,
+            endTime: googleOfferEndTime,
+          } : undefined,
+          googleEvent: googlePostType === 'EVENT' ? {
+            title: googleEventTitle,
+            startDate: googleEventStartDate,
+            startTime: googleEventStartTime,
+            endDate: googleEventEndDate,
+            endTime: googleEventEndTime,
+          } : undefined,
+          googleCta: {
+            ctaType: googleCtaType,
+            ctaUrl: googleCtaUrl,
+          },
         }),
       })
         .then(async (res) => {
@@ -1002,27 +1061,73 @@ function ComposeContent() {
                {googlePostType === 'OFFER' && (
                  <Popover 
                    content={
-                     <div className="p-1 w-64">
-                       <Input 
-                         placeholder="Coupon Code (Optional)" 
-                         value={googleOfferCoupon}
-                         onChange={(e) => setGoogleOfferCoupon(e.target.value)}
-                         className="rounded-lg mb-2"
-                       />
-                       <TextArea 
-                         placeholder="Terms & Conditions (Optional)" 
-                         value={googleOfferTerms}
-                         onChange={(e) => setGoogleOfferTerms(e.target.value)}
-                         rows={3}
-                         className="rounded-lg"
-                       />
+                     <div className="p-2 w-72">
+                       <div className="mb-2">
+                         <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Coupon Code (Optional)</label>
+                         <Input 
+                           placeholder="e.g. SUMMER50" 
+                           value={googleOfferCoupon}
+                           onChange={(e) => setGoogleOfferCoupon(e.target.value)}
+                           className="rounded-lg text-xs"
+                         />
+                       </div>
+                       <div className="mb-2">
+                         <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Terms & Conditions (Optional)</label>
+                         <TextArea 
+                           placeholder="e.g. Valid on orders over $50." 
+                           value={googleOfferTerms}
+                           onChange={(e) => setGoogleOfferTerms(e.target.value)}
+                           rows={2}
+                           className="rounded-lg text-xs"
+                         />
+                       </div>
+                       <div className="grid grid-cols-2 gap-2 mb-2">
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Start Date</label>
+                           <DatePicker 
+                             className="w-full text-xs" 
+                             value={googleOfferStartDate ? dayjs(googleOfferStartDate, 'YYYY-MM-DD') : null}
+                             onChange={(date, dateString) => setGoogleOfferStartDate(Array.isArray(dateString) ? dateString[0] : dateString)}
+                             format="YYYY-MM-DD"
+                           />
+                         </div>
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Start Time</label>
+                           <TimePicker 
+                             className="w-full text-xs" 
+                             value={googleOfferStartTime ? dayjs(googleOfferStartTime, 'HH:mm') : null}
+                             onChange={(time, timeString) => setGoogleOfferStartTime(Array.isArray(timeString) ? timeString[0] : timeString)}
+                             format="HH:mm"
+                           />
+                         </div>
+                       </div>
+                       <div className="grid grid-cols-2 gap-2">
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">End Date</label>
+                           <DatePicker 
+                             className="w-full text-xs" 
+                             value={googleOfferEndDate ? dayjs(googleOfferEndDate, 'YYYY-MM-DD') : null}
+                             onChange={(date, dateString) => setGoogleOfferEndDate(Array.isArray(dateString) ? dateString[0] : dateString)}
+                             format="YYYY-MM-DD"
+                           />
+                         </div>
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">End Time</label>
+                           <TimePicker 
+                             className="w-full text-xs" 
+                             value={googleOfferEndTime ? dayjs(googleOfferEndTime, 'HH:mm') : null}
+                             onChange={(time, timeString) => setGoogleOfferEndTime(Array.isArray(timeString) ? timeString[0] : timeString)}
+                             format="HH:mm"
+                           />
+                         </div>
+                       </div>
                      </div>
                    } 
                    trigger="click" 
-                   title="Offer Details"
+                   title="Offer Settings"
                  >
-                   <Tooltip title="Offer Details">
-                     <TagOutlined className={`text-lg cursor-pointer transition-colors ${googleOfferCoupon || googleOfferTerms ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
+                   <Tooltip title="Offer Settings">
+                     <TagOutlined className={`text-lg cursor-pointer transition-colors ${googleOfferCoupon || googleOfferTerms || googleOfferStartDate ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
                    </Tooltip>
                  </Popover>
                )}
@@ -1030,24 +1135,106 @@ function ComposeContent() {
                {googlePostType === 'EVENT' && (
                  <Popover 
                    content={
-                     <div className="p-1 w-64">
-                       <Input 
-                         placeholder="Event Title" 
-                         value={googleEventTitle}
-                         onChange={(e) => setGoogleEventTitle(e.target.value)}
-                         className="rounded-lg"
-                       />
-                       {/* Note: In a full app we'd add DatePickers for event start/end here */}
+                     <div className="p-2 w-72">
+                       <div className="mb-2">
+                         <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Event Title</label>
+                         <Input 
+                           placeholder="e.g. Grand Opening Event" 
+                           value={googleEventTitle}
+                           onChange={(e) => setGoogleEventTitle(e.target.value)}
+                           className="rounded-lg text-xs"
+                         />
+                       </div>
+                       <div className="grid grid-cols-2 gap-2 mb-2">
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Start Date</label>
+                           <DatePicker 
+                             className="w-full text-xs" 
+                             value={googleEventStartDate ? dayjs(googleEventStartDate, 'YYYY-MM-DD') : null}
+                             onChange={(date, dateString) => setGoogleEventStartDate(Array.isArray(dateString) ? dateString[0] : dateString)}
+                             format="YYYY-MM-DD"
+                           />
+                         </div>
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Start Time</label>
+                           <TimePicker 
+                             className="w-full text-xs" 
+                             value={googleEventStartTime ? dayjs(googleEventStartTime, 'HH:mm') : null}
+                             onChange={(time, timeString) => setGoogleEventStartTime(Array.isArray(timeString) ? timeString[0] : timeString)}
+                             format="HH:mm"
+                           />
+                         </div>
+                       </div>
+                       <div className="grid grid-cols-2 gap-2">
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">End Date</label>
+                           <DatePicker 
+                             className="w-full text-xs" 
+                             value={googleEventEndDate ? dayjs(googleEventEndDate, 'YYYY-MM-DD') : null}
+                             onChange={(date, dateString) => setGoogleEventEndDate(Array.isArray(dateString) ? dateString[0] : dateString)}
+                             format="YYYY-MM-DD"
+                           />
+                         </div>
+                         <div>
+                           <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">End Time</label>
+                           <TimePicker 
+                             className="w-full text-xs" 
+                             value={googleEventEndTime ? dayjs(googleEventEndTime, 'HH:mm') : null}
+                             onChange={(time, timeString) => setGoogleEventEndTime(Array.isArray(timeString) ? timeString[0] : timeString)}
+                             format="HH:mm"
+                           />
+                         </div>
+                       </div>
                      </div>
                    } 
                    trigger="click" 
-                   title="Event Details"
+                   title="Event Settings"
                  >
-                   <Tooltip title="Event Details">
-                     <FileTextOutlined className={`text-lg cursor-pointer transition-colors ${googleEventTitle ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
+                   <Tooltip title="Event Settings">
+                     <CalendarOutlined className={`text-lg cursor-pointer transition-colors ${googleEventTitle || googleEventStartDate ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
                    </Tooltip>
                  </Popover>
                )}
+
+               {/* CTA Settings popover always shown for GBP posts */}
+               <Popover 
+                 content={
+                   <div className="p-2 w-64">
+                     <div className="mb-2">
+                        <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Button Type</label>
+                        <Select 
+                          value={googleCtaType}
+                          onChange={(val) => setGoogleCtaType(val)}
+                          className="w-full text-xs"
+                          options={[
+                            { value: 'ACTION_TYPE_UNSPECIFIED', label: 'No Button' },
+                            { value: 'BOOK', label: 'Book' },
+                            { value: 'ORDER', label: 'Order Online' },
+                            { value: 'SHOP', label: 'Shop' },
+                            { value: 'LEARN_MORE', label: 'Learn More' },
+                            { value: 'SIGN_UP', label: 'Sign Up' },
+                            { value: 'BUY', label: 'Buy' },
+                          ]}
+                        />
+                      </div>
+                     <div>
+                       <label className="block text-[10px] text-gray-400 font-bold mb-1 uppercase tracking-wider">Button Link URL</label>
+                       <Input 
+                         placeholder="e.g. https://example.com/shop" 
+                         value={googleCtaUrl}
+                         onChange={(e) => setGoogleCtaUrl(e.target.value)}
+                         className="rounded-lg text-xs"
+                       />
+                     </div>
+                   </div>
+                 } 
+                 trigger="click" 
+                 title="Call to Action Button"
+               >
+                 <Tooltip title="CTA Button Options">
+                   <LinkOutlined className={`text-lg cursor-pointer transition-colors ${googleCtaUrl && googleCtaType !== 'ACTION_TYPE_UNSPECIFIED' ? 'text-blue-500' : 'text-gray-400 hover:text-gray-700'}`} />
+                 </Tooltip>
+               </Popover>
             </div>
           )}
 
@@ -1617,52 +1804,81 @@ function ComposeContent() {
               <div className="ml-auto"><GoogleIcon className="w-5 h-5 text-gray-800" /></div>
            </div>
            
-           {/* Optional: Event or Offer details header */}
            {googlePostType === 'EVENT' && (
-             <div className="bg-blue-50 text-blue-800 px-3 py-2 rounded-lg mb-3 text-sm font-semibold flex items-center gap-2">
-               <span className="text-xl">📅</span> {googleEventTitle || 'Event Title'}
-             </div>
-           )}
-           {googlePostType === 'OFFER' && (
-             <div className="bg-green-50 border border-green-200 px-3 py-2 rounded-lg mb-3">
-                <div className="text-green-800 text-sm font-bold flex items-center gap-2"><span className="text-xl">🏷️</span> Special Offer</div>
-                {googleOfferCoupon && <div className="mt-1 text-xs text-gray-600"><span className="font-semibold">Code:</span> <span className="bg-white px-2 py-0.5 rounded border border-gray-200 font-mono">{googleOfferCoupon}</span></div>}
-             </div>
-           )}
+              <div className="bg-blue-50 border border-blue-100 text-blue-800 px-3 py-2.5 rounded-xl mb-3 text-sm font-semibold">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-xl">📅</span> {googleEventTitle || 'Event Title'}
+                </div>
+                {(googleEventStartDate || googleEventEndDate) && (
+                  <div className="text-[11px] text-gray-500 font-normal mt-1 bg-white/70 px-2 py-1 rounded-lg border border-blue-50/50 flex flex-wrap gap-x-2">
+                    {googleEventStartDate && (
+                      <span><strong>Starts:</strong> {googleEventStartDate} {googleEventStartTime}</span>
+                    )}
+                    {googleEventEndDate && (
+                      <span><strong>Ends:</strong> {googleEventEndDate} {googleEventEndTime}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {googlePostType === 'OFFER' && (
+              <div className="bg-green-50 border border-green-200 px-3 py-2.5 rounded-xl mb-3">
+                 <div className="text-green-800 text-sm font-bold flex items-center gap-2"><span className="text-xl">🏷️</span> Special Offer</div>
+                 {googleOfferCoupon && <div className="mt-1.5 text-xs text-gray-700"><span className="font-semibold text-gray-500">Code:</span> <span className="bg-white px-2 py-0.5 rounded border border-gray-200 font-mono text-[11px]">{googleOfferCoupon}</span></div>}
+                 {(googleOfferStartDate || googleOfferEndDate) && (
+                   <div className="text-[10px] text-gray-500 font-normal mt-1.5 bg-white/70 px-2 py-1 rounded-lg border border-green-50/50 flex flex-wrap gap-x-2">
+                     {googleOfferStartDate && (
+                       <span><strong>Valid From:</strong> {googleOfferStartDate} {googleOfferStartTime}</span>
+                     )}
+                     {googleOfferEndDate && (
+                       <span><strong>Until:</strong> {googleOfferEndDate} {googleOfferEndTime}</span>
+                     )}
+                   </div>
+                 )}
+              </div>
+            )}
 
-           {/* Media */}
-           {currentMedia.length > 0 && (
-             <div className="relative w-full aspect-video bg-gray-100 mb-3 rounded-lg overflow-hidden border border-gray-100 group">
-               <img 
-                 src={currentMedia[activeMediaIndexes[targetId] || 0]} 
-                 className="w-full h-full object-cover" 
-                 alt="post media" 
-               />
-               {currentMedia.length > 1 && (
-                 <div className="absolute bottom-2 right-2 bg-black/60 text-white px-2 py-1 rounded text-[10px] font-bold z-10">
-                   { (activeMediaIndexes[targetId] || 0) + 1 } / { currentMedia.length }
-                 </div>
-               )}
-             </div>
-           )}
+            {/* Media */}
+            {currentMedia.length > 0 && (
+              <div className="relative w-full aspect-video bg-gray-100 mb-3 rounded-lg overflow-hidden border border-gray-100 group">
+                <img 
+                  src={currentMedia[activeMediaIndexes[targetId] || 0]} 
+                  className="w-full h-full object-cover" 
+                  alt="post media" 
+                />
+                {currentMedia.length > 1 && (
+                  <div className="absolute bottom-2 right-2 bg-black/60 text-white px-2 py-1 rounded text-[10px] font-bold z-10">
+                    { (activeMediaIndexes[targetId] || 0) + 1 } / { currentMedia.length }
+                  </div>
+                )}
+              </div>
+            )}
 
-           {/* Text */}
-           <div className="text-sm text-gray-800 whitespace-pre-wrap mb-3 leading-relaxed">
-              {displayHtml}
-           </div>
+            {/* Text */}
+            <div className="text-sm text-gray-800 whitespace-pre-wrap mb-3 leading-relaxed">
+               {displayHtml}
+            </div>
 
-           {/* Offer Terms */}
-           {googlePostType === 'OFFER' && googleOfferTerms && (
-             <div className="text-[10px] text-gray-500 mt-2 pt-2 border-t border-gray-100">
-               <span className="font-bold">Terms:</span> {googleOfferTerms}
-             </div>
-           )}
+            {/* Offer Terms */}
+            {googlePostType === 'OFFER' && googleOfferTerms && (
+              <div className="text-[10px] text-gray-500 mt-2 pt-2 border-t border-gray-100">
+                <span className="font-bold">Terms:</span> {googleOfferTerms}
+              </div>
+            )}
 
-           <div className="flex justify-between items-center mt-4 pt-3 border-t border-gray-100">
-              <Button type="primary" ghost className="rounded-full px-6 font-medium text-blue-600 border-blue-600">
-                {googlePostType === 'OFFER' ? 'Redeem Offer' : googlePostType === 'EVENT' ? 'Learn More' : 'Learn More'}
-              </Button>
-           </div>
+            {googleCtaType !== 'ACTION_TYPE_UNSPECIFIED' && (
+              <div className="flex justify-between items-center mt-4 pt-3 border-t border-gray-100">
+                 <Button type="primary" ghost className="rounded-full px-6 font-medium text-blue-600 border-blue-600">
+                   {googleCtaType === 'BOOK' ? 'Book' :
+                    googleCtaType === 'ORDER' ? 'Order Online' :
+                    googleCtaType === 'SHOP' ? 'Shop' :
+                    googleCtaType === 'SIGN_UP' ? 'Sign Up' :
+                    googleCtaType === 'BUY' ? 'Buy' :
+                    googleCtaType === 'LEARN_MORE' ? 'Learn More' :
+                    googlePostType === 'OFFER' ? 'Redeem Offer' : 'Learn More'}
+                 </Button>
+              </div>
+            )}
         </div>
       );
     }

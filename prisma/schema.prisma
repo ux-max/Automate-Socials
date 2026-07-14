@@ -57,6 +57,10 @@ model Workspace {
   postingSlots PostingSlot[]
   thirdPartyIntegrations ThirdPartyIntegration[]
   products     Product[]
+  landingPages LandingPage[]
+  ideaColumns  IdeaColumn[]
+  ideas        Idea[]
+  ideaTags     IdeaTag[]
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
 }
@@ -137,6 +141,9 @@ model Post {
   channelIds      String[]   @default([]) // Targeted channel IDs
   instagramType   String?    @default("post") // "post", "reel", "story"
   googlePostType  String?    // "STANDARD", "EVENT", "OFFER"
+  googleOffer     Json?
+  googleEvent     Json?
+  googleCta       Json?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
   analytics       PostAnalytics[]
@@ -245,4 +252,84 @@ model Product {
 
   @@index([workspaceId])
 }
+
+// ─── Landing Pages ─────────────────────────────────────────
+
+model LandingPage {
+  id          String             @id @default(uuid())
+  workspaceId String
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  title       String
+  slug        String             @unique
+  description String?
+  avatarUrl   String?
+  theme       Json               // Styles (background type/color, text color, buttons, fonts)
+  links       Json               // List of custom links: [{id, label, url, icon, isHighlighted, isVisible}]
+  socials     Json               // Social profiles: {instagram, twitter, youtube, website, etc.}
+  settings    Json               // SEO meta details: {seoTitle, seoDescription}
+  published   Boolean            @default(true)
+  visits      LandingPageVisit[] // Relation to visits track
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([workspaceId])
+}
+
+model LandingPageVisit {
+  id            String      @id @default(uuid())
+  landingPageId String
+  landingPage   LandingPage @relation(fields: [landingPageId], references: [id], onDelete: Cascade)
+  visitedAt     DateTime    @default(now())
+
+  @@index([landingPageId])
+  @@index([visitedAt])
+}
+
+// ─── Content Hub Ideas Board ────────────────────────────────
+
+model IdeaColumn {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  title       String
+  color       String    @default("bg-gray-100")
+  position    Int       @default(0) // Sorting order
+  ideas       Idea[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([workspaceId])
+}
+
+model Idea {
+  id          String     @id @default(uuid())
+  workspaceId String
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  columnId    String
+  column      IdeaColumn @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  text        String     @db.Text
+  type        String     @default("Text") // "Text" | "Video" | "Carousel" | "Reel"
+  tags        String[]   @default([]) // Array of IdeaTag IDs
+  imageUrl    String?
+  position    Int        @default(0) // Card sort position
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([workspaceId])
+  @@index([columnId])
+}
+
+model IdeaTag {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  color       String
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+}
+
+
 

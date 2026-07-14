@@ -131,6 +131,9 @@ export async function POST(request: Request) {
               summary: post.text || '',
               topicType: (post.googlePostType as any) || 'STANDARD',
               mediaUrls: post.mediaUrls,
+              offer: post.googleOffer ? (post.googleOffer as any) : undefined,
+              event: post.googleEvent ? (post.googleEvent as any) : undefined,
+              cta: post.googleCta ? (post.googleCta as any) : undefined,
             },
             channel.accessToken
           );

@@ -11,7 +11,8 @@ import {
   ClockCircleOutlined,
   ArrowLeftOutlined,
   LogoutOutlined,
-  LockOutlined
+  LockOutlined,
+  GlobalOutlined
 } from '@ant-design/icons';
 
 const { Text } = Typography;
@@ -29,6 +30,11 @@ export default function SettingsLayout({
       label: 'Profile Details',
       path: '/settings/profile-details',
       icon: <UserOutlined />
+    },
+    {
+      label: 'Connected Channels',
+      path: '/settings/channels',
+      icon: <GlobalOutlined />
     },
     {
       label: 'Roles & Permissions',

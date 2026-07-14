@@ -15,6 +15,10 @@ export interface Post {
   createdAt: string;
   tags: string[];
   instagramType?: 'post' | 'reel' | 'story';
+  googlePostType?: 'STANDARD' | 'EVENT' | 'OFFER';
+  googleOffer?: any;
+  googleEvent?: any;
+  googleCta?: any;
   reactionsCount?: number;
   commentsCount?: number;
   impressionsCount?: number;

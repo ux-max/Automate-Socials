@@ -3,7 +3,7 @@
 export const dynamic = 'force-dynamic';
 
 import { useState, useEffect, Suspense } from 'react';
-import { Button, Typography, Space, Tabs, Select, Badge, Radio, Card, Empty, Tag, Dropdown, Modal, DatePicker, Checkbox, Popover, Calendar, Avatar, Pagination } from 'antd';
+import { Button, Typography, Space, Tabs, Select, Badge, Radio, Card, Empty, Tag, Dropdown, Modal, DatePicker, Checkbox, Popover, Calendar, Avatar, Pagination, message } from 'antd';
 import { 
   AppstoreOutlined, 
   UnorderedListOutlined, 
@@ -29,7 +29,8 @@ import {
   ArrowRightOutlined,
   UserOutlined,
   DownOutlined,
-  LoadingOutlined
+  LoadingOutlined,
+  ExclamationCircleOutlined
 } from '@ant-design/icons';
 import Link from 'next/link';
 import { usePostStore, Post } from '@/store/postStore';
@@ -225,6 +226,37 @@ function DashboardContent() {
   const handleViewModeChange = (mode: 'list' | 'calendar') => {
     setViewMode(mode);
     setCurrentPage(1);
+  };
+
+  const handleDeletePost = (postId: string) => {
+    Modal.confirm({
+      title: 'Delete Post',
+      icon: <ExclamationCircleOutlined className="text-red-500" />,
+      content: 'Are you sure you want to delete this post? This action cannot be undone and will delete it from all scheduled channels.',
+      okText: 'Yes, Delete',
+      okType: 'danger',
+      cancelText: 'Cancel',
+      centered: true,
+      onOk: async () => {
+        try {
+          const res = await fetch(`/api/workspaces/${workspaceId}/posts?postId=${postId}`, {
+            method: 'DELETE',
+          });
+          const data = await res.json();
+          if (res.ok && data.success) {
+            message.success('Post deleted successfully');
+            deletePost(postId);
+            setDbPosts(prev => prev.filter(p => p.id !== postId));
+            setPostsCache({});
+            setTotalPosts(prev => Math.max(0, prev - 1));
+          } else {
+            throw new Error(data.error || 'Failed to delete post');
+          }
+        } catch (err: any) {
+          message.error(err.message || 'Failed to delete post');
+        }
+      }
+    });
   };
 
   const fetchWorkspaceAndChannels = async (force = false) => {
@@ -649,7 +681,7 @@ function DashboardContent() {
                           setIsScheduleModalOpen(true);
                         }},
                         { key: 'publish', label: 'Publish Now', icon: <SendOutlined />, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); updatePost(post.id, { status: 'sent' }); } },
-                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); deletePost(post.id); } }
+                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: (e: any) => { e.domEvent.stopPropagation(); handleDeletePost(post.id); } }
                       ] 
                     }} 
                     trigger={['click']}
@@ -834,7 +866,7 @@ function DashboardContent() {
                     disabled={(post as any).dbStatus === 'PENDING'}
                     menu={{ 
                       items: [
-                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: () => deletePost(post.id) }
+                        { key: 'delete', label: 'Delete', icon: <DeleteOutlined />, danger: true, disabled: (post as any).dbStatus === 'PENDING', onClick: () => handleDeletePost(post.id) }
                       ] 
                     }} 
                     trigger={['click']}
@@ -859,7 +891,16 @@ function DashboardContent() {
 
   const CalendarView = () => {
     const dateCellRender = (value: any) => {
-      const listData = posts
+      let activePostsList: any[] = [];
+      if (activeTab === 'queue') {
+        activePostsList = queuePosts;
+      } else if (activeTab === 'drafts') {
+        activePostsList = draftPosts;
+      } else if (activeTab === 'sent') {
+        activePostsList = sentPosts;
+      }
+
+      const listData = activePostsList
         .filter(p => {
           // Use scheduledDate if available, otherwise fallback to createdAt for ALL posts so they sync with list view
           const dateStr = p.scheduledDate || p.createdAt;
@@ -870,17 +911,7 @@ function DashboardContent() {
                             d.getMonth() === value.month() && 
                             d.getFullYear() === value.year();
           
-          const matchesTags = filterTags.length === 0 || filterTags.some(tag => p.tags.includes(tag));
-          
-          // Use channelId from URL if present, otherwise use multi-select filterChannels
-          let matchesChannels = true;
-          if (channelId) {
-            matchesChannels = p.channels && p.channels.includes(channelId);
-          } else if (filterChannels.length > 0) {
-            matchesChannels = p.channels && filterChannels.some(ch => p.channels.includes(ch));
-          }
-          
-          return matchesDate && matchesTags && matchesChannels;
+          return matchesDate;
         })
         .sort((a, b) => {
           const timeA = new Date(a.scheduledDate || a.createdAt).getTime();
@@ -903,7 +934,7 @@ function DashboardContent() {
               <div className="flex items-center justify-between gap-2 p-1.5 rounded-lg border border-gray-100 hover:border-gray-200 hover:bg-gray-50/50 transition-all shadow-sm bg-white">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="flex -space-x-1">
-                    {item.channels.map(ch => (
+                    {item.channels.map((ch: any) => (
                       <div key={ch} className="w-5 h-5 rounded-md flex items-center justify-center bg-gray-50 border border-gray-100 scale-90">
                          {getPlatformIcon(resolveChannelPlatform(ch))}
                       </div>

@@ -95,6 +95,7 @@ export async function middleware(request: NextRequest) {
       path === '/' ||
       path === '/login' ||
       path === '/register' ||
+      path.startsWith('/p/') ||
       path.startsWith('/api/auth') ||
       path.startsWith('/_next') ||
       path === '/favicon.ico';

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   DndContext, 
   DragOverlay,
@@ -23,11 +23,11 @@ import {
   useSortable
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button, Typography, Dropdown, Input, Avatar, Tag, Modal, Select, Tabs, Popover, message } from 'antd';
+import { Button, Typography, Dropdown, Input, Avatar, Tag, Modal, Select, Tabs, Popover, message, Spin } from 'antd';
 import { PlusOutlined, MoreOutlined, SendOutlined, PlayCircleOutlined, PicCenterOutlined, AlignLeftOutlined, PictureOutlined, ThunderboltOutlined, LoadingOutlined, TagOutlined } from '@ant-design/icons';
 import { useRouter } from 'next/navigation';
 
-const { Title, Text } = Typography;
+const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
 
 type IdeaType = 'Text' | 'Video' | 'Carousel' | 'Reel';
@@ -380,20 +380,16 @@ function SortableColumn({
 function IdeasBoard() {
   const router = useRouter();
   
-  const [columns, setColumns] = useState([
-    { id: 'new', title: 'New Ideas', color: 'bg-gray-100' },
-    { id: 'in-progress', title: 'In Progress', color: 'bg-blue-50' },
-    { id: 'ready', title: 'Ready for Composer', color: 'bg-green-50' }
-  ]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [boardLoading, setBoardLoading] = useState(true);
 
-  const [ideas, setIdeas] = useState<Idea[]>([
-    { id: '1', columnId: 'new', text: 'Top 5 tools for productivity in 2026', type: 'Carousel', tags: ['tag-2'] },
-    { id: '2', columnId: 'new', text: 'Behind the scenes of our latest launch', type: 'Reel', tags: ['tag-1'] },
-    { id: '3', columnId: 'in-progress', text: 'Why automating your social media is a game-changer', type: 'Text', tags: ['tag-2'] },
-    { id: '4', columnId: 'ready', text: 'We are hiring! Join our amazing team.', type: 'Text', tags: ['tag-3'] },
-  ]);
+  const [columns, setColumns] = useState<{ id: string; title: string; color: string }[]>([]);
+  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [tags, setTags] = useState<{ id: string; name: string; color: string }[]>([]);
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Ref to track column changes during drag (synchronous, no React batching issues)
+  const dragColumnChangeRef = useRef<Record<string, string>>({});
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -414,35 +410,89 @@ function IdeasBoard() {
   const [filterGroups, setFilterGroups] = useState<string[]>([]);
 
   // AI Modal State
+  interface GeneratedOption {
+    text: string;
+    type: IdeaType;
+    suggestedTags: string[];
+  }
   const [isAIModalOpen, setIsAIModalOpen] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
-  const [generatedResult, setGeneratedResult] = useState('');
+  const [generatedOptions, setGeneratedOptions] = useState<GeneratedOption[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   
   // Tag Management States
-  const [tags, setTags] = useState<{id: string, name: string, color: string}[]>([
-    { id: 'tag-1', name: 'Promotion', color: '#5CBB7A' },
-    { id: 'tag-2', name: 'Educational', color: '#0A66C2' },
-    { id: 'tag-3', name: 'Hiring', color: '#E1306C' }
-  ]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [isTagModalOpen, setIsTagModalOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#282828');
 
-  const handleCreateTag = () => {
-    if (!newTagName.trim()) {
+  // Load ideas board data from backend
+  const loadIdeasBoard = async (wsId: string) => {
+    try {
+      const res = await fetch(`/api/workspaces/${wsId}/ideas`);
+      if (res.ok) {
+        const data = await res.json();
+        setColumns(data.columns || []);
+        setIdeas(data.ideas || []);
+        setTags(data.tags || []);
+      } else {
+        const errText = await res.text();
+        throw new Error(errText || 'Failed to fetch ideas board');
+      }
+    } catch (err: any) {
+      console.error('Failed to load ideas board:', err);
+      message.error(`Failed to load ideas board: ${err.message || err}`);
+    } finally {
+      setBoardLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const fetchWorkspace = async () => {
+      try {
+        const syncRes = await fetch('/api/user/sync', { method: 'POST' });
+        if (syncRes.ok) {
+          const syncData = await syncRes.json();
+          const ws = syncData.user?.workspaces?.[0];
+          if (ws) {
+            setWorkspaceId(ws.id);
+            await loadIdeasBoard(ws.id);
+          }
+        }
+      } catch (err) {
+        console.error('Error fetching workspace:', err);
+      }
+    };
+    fetchWorkspace();
+  }, []);
+
+  const handleCreateTag = async () => {
+    if (!workspaceId || !newTagName.trim()) {
       message.warning('Please enter a tag name');
       return;
     }
-    const newTag = {
-      id: `tag-${Date.now()}`,
-      name: newTagName.trim(),
-      color: newTagColor
-    };
-    setTags([...tags, newTag]);
-    setNewTagName('');
-    setIsTagModalOpen(false);
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/tags`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newTagName.trim(),
+          color: newTagColor,
+        }),
+      });
+      if (res.ok) {
+        message.success('Tag created successfully!');
+        setNewTagName('');
+        setIsTagModalOpen(false);
+        await loadIdeasBoard(workspaceId);
+      } else {
+        const errText = await res.text();
+        throw new Error(errText);
+      }
+    } catch (err: any) {
+      console.error('Failed to create tag:', err);
+      message.error(err.message || 'Failed to create tag');
+    }
   };
 
   const toggleFilterTag = (tagId: string) => {
@@ -509,7 +559,6 @@ function IdeasBoard() {
   );
 
   // Derived state for filters
-  const allTags = Array.from(new Set(ideas.flatMap(i => i.tags || [])));
   const visibleColumns = columns.filter(c => filterGroups.length === 0 || filterGroups.includes(c.id));
 
   const sensors = useSensors(
@@ -517,36 +566,69 @@ function IdeasBoard() {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const handleGenerateAI = () => {
-    if (!aiTopic.trim()) return;
+  const handleGenerateAI = async () => {
+    if (!aiTopic.trim() || !workspaceId) return;
     setIsGenerating(true);
-    setGeneratedResult('');
+    setGeneratedOptions([]);
     
-    // Simulated AI Generation Logic
-    setTimeout(() => {
-      const prompt = aiTopic.toLowerCase();
-      let result = "";
-      
-      if (prompt.includes('productivity') || prompt.includes('time')) {
-        result = "Master your workflow with the 2-minute rule: If it takes less than 2 minutes, do it now. This simple habit clears mental clutter and keeps your momentum high! #ProductivityTips #Workflow";
-      } else if (prompt.includes('hiring') || prompt.includes('job')) {
-        result = "We're looking for passionate problem-solvers to join our engineering team! 🚀 If you love building scalable systems and working with cutting-edge tech, we want to meet you. #Hiring #TechJobs";
-      } else if (prompt.includes('launch') || prompt.includes('new')) {
-        result = "The wait is almost over! 🕒 Tomorrow we unveil the future of social media management. Stay tuned for a reveal that will change how you create forever. #ProductLaunch #ComingSoon";
-      } else {
-        result = `Elevate your ${aiTopic} strategy with these 3 key pillars:\n1. Consistency is king\n2. Quality over quantity\n3. Engage, don't just broadcast.\nWhat's your biggest challenge with ${aiTopic}? Let's discuss! #Expertise #Strategy`;
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: aiTopic.trim() }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText);
       }
-      
-      setGeneratedResult(result);
+
+      const data = await res.json();
+      setGeneratedOptions(data.ideas || []);
+    } catch (err: any) {
+      console.error('AI generation failed:', err);
+      message.error(err.message || 'AI generation failed');
+    } finally {
       setIsGenerating(false);
-    }, 1500);
+    }
   };
 
-  const useAIIdea = () => {
-    openAddModal('new', generatedResult);
-    setIsAIModalOpen(false);
-    setAiTopic('');
-    setGeneratedResult('');
+  const handleUseGeneratedOption = async (option: GeneratedOption) => {
+    if (!workspaceId || columns.length === 0) return;
+    
+    const targetColumnId = columns[0].id;
+    const tagIds = (option.suggestedTags || []).map(tagName => {
+      const match = tags.find(t => t.name.toLowerCase() === tagName.toLowerCase());
+      return match ? match.id : null;
+    }).filter(Boolean) as string[];
+
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: option.text,
+          columnId: targetColumnId,
+          type: option.type,
+          tags: tagIds,
+          imageUrl: null,
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText);
+      }
+
+      message.success('Idea successfully added to your Ideas Board!');
+      setIsAIModalOpen(false);
+      setAiTopic('');
+      setGeneratedOptions([]);
+      await loadIdeasBoard(workspaceId);
+    } catch (err: any) {
+      console.error('Failed to save generated idea:', err);
+      message.error(err.message || 'Failed to save generated idea');
+    }
   };
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -577,8 +659,10 @@ function IdeasBoard() {
         const overIndex = prev.findIndex(i => i.id === overId);
         
         if (prev[activeIndex].columnId !== prev[overIndex].columnId) {
+          const targetCol = prev[overIndex].columnId;
+          dragColumnChangeRef.current[activeId as string] = targetCol;
           const newIdeas = [...prev];
-          newIdeas[activeIndex].columnId = prev[overIndex].columnId;
+          newIdeas[activeIndex] = { ...newIdeas[activeIndex], columnId: targetCol };
           return arrayMove(newIdeas, activeIndex, overIndex);
         }
         
@@ -589,22 +673,97 @@ function IdeasBoard() {
     if (isOverColumn) {
       setIdeas((prev) => {
         const activeIndex = prev.findIndex(i => i.id === activeId);
+        dragColumnChangeRef.current[activeId as string] = overId as string;
         const newIdeas = [...prev];
-        newIdeas[activeIndex].columnId = overId as string;
+        newIdeas[activeIndex] = { ...newIdeas[activeIndex], columnId: overId as string };
         return arrayMove(newIdeas, activeIndex, activeIndex);
       });
     }
   };
 
+  const persistColumnReorder = async (updatedColumns: typeof columns) => {
+    if (!workspaceId) return;
+    try {
+      await fetch(`/api/workspaces/${workspaceId}/ideas/columns`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          columns: updatedColumns.map((col, index) => ({
+            id: col.id,
+            position: index,
+          })),
+        }),
+      });
+    } catch (err) {
+      console.error('Failed to persist column reorder:', err);
+    }
+  };
+
+  const persistCardReorder = async (ideaId: string, targetColumnId: string, newPosition: number) => {
+    if (!workspaceId) return;
+    try {
+      console.log('[Ideas] Persisting card reorder:', { ideaId, targetColumnId, newPosition });
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/reorder`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ideaId,
+          targetColumnId,
+          newPosition,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        console.error('[Ideas] Reorder API error:', data);
+      } else {
+        console.log('[Ideas] Reorder success:', data);
+      }
+    } catch (err) {
+      console.error('Failed to persist card reorder:', err);
+    }
+  };
+
   const handleDragEnd = (event: DragEndEvent) => {
-    setActiveId(null);
     const { active, over } = event;
-    if (!over) return;
+    setActiveId(null);
+    if (!over) {
+      console.log('[Ideas] DragEnd: over is null — no drop target');
+      // Even with no drop target, if handleDragOver changed the columnId, persist it
+      const draggedId = active.id as string;
+      const refTargetColumnId = dragColumnChangeRef.current[draggedId];
+      dragColumnChangeRef.current = {};
+      if (refTargetColumnId) {
+        console.log('[Ideas] DragEnd: Found ref target despite null over:', { draggedId, refTargetColumnId });
+        persistCardReorder(draggedId, refTargetColumnId, 0);
+      }
+      return;
+    }
 
     const activeId = active.id;
     const overId = over.id;
 
-    if (activeId === overId) return;
+    console.log('[Ideas] DragEnd:', {
+      activeId,
+      overId,
+      activeType: active.data.current?.type,
+      overType: over.data.current?.type,
+      sameId: activeId === overId,
+      refContent: { ...dragColumnChangeRef.current },
+    });
+
+    if (activeId === overId) {
+      // Even if same ID, if a column change happened during drag, persist it
+      const draggedId = activeId as string;
+      const refTargetColumnId = dragColumnChangeRef.current[draggedId];
+      dragColumnChangeRef.current = {};
+      if (refTargetColumnId) {
+        console.log('[Ideas] DragEnd: Same ID but ref has column change:', { draggedId, refTargetColumnId });
+        persistCardReorder(draggedId, refTargetColumnId, 0);
+      } else {
+        console.log('[Ideas] DragEnd: Same ID, no column change — skipping');
+      }
+      return;
+    }
 
     const isActiveColumn = active.data.current?.type === 'Column';
     if (isActiveColumn) {
@@ -618,27 +777,60 @@ function IdeasBoard() {
 
         const overIndex = prev.findIndex(c => c.id === targetColumnId);
         if (overIndex !== -1 && activeIndex !== overIndex) {
-          return arrayMove(prev, activeIndex, overIndex);
+          const updated = arrayMove(prev, activeIndex, overIndex);
+          persistColumnReorder(updated);
+          return updated;
         }
         return prev;
       });
+      dragColumnChangeRef.current = {};
       return;
     }
 
-    setIdeas((prev) => {
-      const activeIndex = prev.findIndex(i => i.id === activeId);
-      const overIndex = prev.findIndex(i => i.id === overId);
-      if (overIndex !== -1) {
-        return arrayMove(prev, activeIndex, overIndex);
+    // Card drag end — use the ref to get the correct target column
+    const draggedId = activeId as string;
+    const refTargetColumnId = dragColumnChangeRef.current[draggedId];
+    dragColumnChangeRef.current = {};
+
+    // Determine the target column: prefer the ref (set during handleDragOver),
+    // fall back to the over element, then fall back to the current ideas state
+    let finalColumnId = refTargetColumnId;
+    if (!finalColumnId) {
+      if (over.data.current?.type === 'Column') {
+        finalColumnId = overId as string;
+      } else if (over.data.current?.type === 'Idea') {
+        finalColumnId = over.data.current.idea.columnId;
       }
-      return prev;
-    });
+    }
+
+    if (!finalColumnId) {
+      // Last resort: read from current state
+      const activeIndex = ideas.findIndex(i => i.id === activeId);
+      if (activeIndex !== -1) {
+        finalColumnId = ideas[activeIndex].columnId;
+      }
+    }
+
+    if (finalColumnId) {
+      const finalColumnCards = ideas.filter(i => i.columnId === finalColumnId || i.id === draggedId);
+      let finalPosition = finalColumnCards.findIndex(i => i.id === draggedId);
+      if (finalPosition === -1) finalPosition = 0;
+
+      console.log('[Ideas] DragEnd — persisting:', { draggedId, finalColumnId, finalPosition, fromRef: !!refTargetColumnId });
+      persistCardReorder(draggedId, finalColumnId, finalPosition);
+    } else {
+      console.log('[Ideas] DragEnd: Could not determine finalColumnId — NOT persisting');
+    }
   };
 
   const openAddModal = (columnId: string, initialText: string = '') => {
+    const defaultColumnId = (columnId === 'new' || !columns.some(c => c.id === columnId))
+      ? (columns[0]?.id || 'new')
+      : columnId;
+
     const newIdea: Idea = {
       id: `idea-${Date.now()}`,
-      columnId,
+      columnId: defaultColumnId,
       text: initialText,
       type: 'Text',
       tags: [],
@@ -655,18 +847,42 @@ function IdeasBoard() {
     setIsModalOpen(true);
   };
 
-  const saveModal = () => {
-    if (!editingIdea) return;
+  const saveModal = async () => {
+    if (!editingIdea || !workspaceId) return;
     
-    setIdeas(prev => {
-      const exists = prev.find(i => i.id === editingIdea.id);
-      if (exists) {
-        return prev.map(i => i.id === editingIdea.id ? { ...i, ...modalForm } as Idea : i);
-      } else {
-        return [...prev, { ...editingIdea, ...modalForm } as Idea];
+    const isEditing = ideas.some(i => i.id === editingIdea.id);
+    const url = isEditing 
+      ? `/api/workspaces/${workspaceId}/ideas/${editingIdea.id}`
+      : `/api/workspaces/${workspaceId}/ideas`;
+    const method = isEditing ? 'PUT' : 'POST';
+
+    const payload = {
+      text: modalForm.text || '',
+      columnId: modalForm.columnId || columns[0]?.id,
+      type: modalForm.type || 'Text',
+      tags: modalForm.tags || [],
+      imageUrl: modalForm.imageUrl || '',
+    };
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText);
       }
-    });
-    setIsModalOpen(false);
+
+      message.success(isEditing ? 'Idea updated!' : 'Idea added successfully!');
+      setIsModalOpen(false);
+      await loadIdeasBoard(workspaceId);
+    } catch (err: any) {
+      console.error('Failed to save idea:', err);
+      message.error(`Failed to save idea: ${err.message || err}`);
+    }
   };
 
   const convertToPost = (idea: Idea) => {
@@ -675,32 +891,90 @@ function IdeasBoard() {
     router.push(`/compose?${params.toString()}`);
   };
 
-  const deleteIdea = (id: string) => {
-    setIdeas(ideas.filter(i => i.id !== id));
-  };
-
-  const handleDeleteColumn = (colId: string) => {
-    setColumns(columns.filter(c => c.id !== colId));
-    setIdeas(ideas.filter(i => i.columnId !== colId));
-  };
-
-  const handleRenameColumn = (colId: string) => {
-    if (renameText.trim()) {
-      setColumns(columns.map(c => c.id === colId ? { ...c, title: renameText.trim() } : c));
+  const deleteIdea = async (id: string) => {
+    if (!workspaceId) return;
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/${id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        message.success('Idea deleted');
+        await loadIdeasBoard(workspaceId);
+      } else {
+        throw new Error('Failed to delete idea');
+      }
+    } catch (err: any) {
+      console.error('Failed to delete idea:', err);
+      message.error(err.message || 'Failed to delete idea');
     }
-    setRenamingColumnId(null);
   };
 
-  const handleAddGroup = () => {
-    if (newGroupName.trim()) {
+  const handleDeleteColumn = async (colId: string) => {
+    if (!workspaceId) return;
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/columns/${colId}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        message.success('Group deleted');
+        await loadIdeasBoard(workspaceId);
+      } else {
+        throw new Error('Failed to delete group');
+      }
+    } catch (err: any) {
+      console.error('Failed to delete group:', err);
+      message.error(err.message || 'Failed to delete group');
+    }
+  };
+
+  const handleRenameColumn = async (colId: string) => {
+    if (!workspaceId || !renameText.trim()) {
+      setRenamingColumnId(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/columns/${colId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: renameText.trim() }),
+      });
+      if (res.ok) {
+        message.success('Group renamed');
+        await loadIdeasBoard(workspaceId);
+      } else {
+        throw new Error('Failed to rename group');
+      }
+    } catch (err: any) {
+      console.error('Failed to rename group:', err);
+      message.error(err.message || 'Failed to rename group');
+    } finally {
+      setRenamingColumnId(null);
+    }
+  };
+
+  const handleAddGroup = async () => {
+    if (!workspaceId || !newGroupName.trim()) return;
+    try {
       const colorIndex = columns.length % COLUMN_COLORS.length;
-      setColumns([...columns, { 
-        id: `col-${Date.now()}`, 
-        title: newGroupName.trim(), 
-        color: COLUMN_COLORS[colorIndex]
-      }]);
-      setNewGroupName('');
-      setIsAddingGroup(false);
+      const res = await fetch(`/api/workspaces/${workspaceId}/ideas/columns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newGroupName.trim(),
+          color: COLUMN_COLORS[colorIndex],
+        }),
+      });
+      if (res.ok) {
+        message.success('Group added');
+        setIsAddingGroup(false);
+        setNewGroupName('');
+        await loadIdeasBoard(workspaceId);
+      } else {
+        throw new Error('Failed to add group');
+      }
+    } catch (err: any) {
+      console.error('Failed to add group:', err);
+      message.error(err.message || 'Failed to add group');
     }
   };
 
@@ -755,121 +1029,127 @@ function IdeasBoard() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-x-auto pb-4 custom-scrollbar">
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCorners}
-          onDragStart={handleDragStart}
-          onDragOver={handleDragOver}
-          onDragEnd={handleDragEnd}
-        >
-          <div className="flex gap-6 h-full min-w-max items-start">
-            <SortableContext items={visibleColumns.map(c => c.id)} strategy={horizontalListSortingStrategy}>
-              {visibleColumns.map((col) => {
-                const columnIdeas = ideas.filter(idea => idea.columnId === col.id).filter(idea => {
-                  if (selectedTags.length > 0) {
-                     return idea.tags && idea.tags.some(t => selectedTags.includes(t));
-                  }
-                  return true;
-                });
-                
-                return (
-                  <SortableColumn
-                    key={col.id}
-                    col={{...col, count: columnIdeas.length}}
-                    renamingColumnId={renamingColumnId}
-                    renameText={renameText}
-                    setRenameText={setRenameText}
-                    handleRenameColumn={handleRenameColumn}
-                    setRenamingColumnId={setRenamingColumnId}
-                    handleDeleteColumn={handleDeleteColumn}
-                  >
-                    <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
-                      <SortableContext 
-                        id={col.id}
-                        items={columnIdeas.map(i => i.id)}
-                        strategy={verticalListSortingStrategy}
-                      >
-                        <div className="min-h-[10px]" data-dnd-kit-type="Column" id={col.id} />
+      {boardLoading ? (
+        <div className="flex justify-center items-center py-32 flex-1">
+          <Spin indicator={<LoadingOutlined style={{ fontSize: 36, color: '#282828' }} spin />} />
+        </div>
+      ) : (
+        <div className="flex-1 overflow-x-auto pb-4 custom-scrollbar">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCorners}
+            onDragStart={handleDragStart}
+            onDragOver={handleDragOver}
+            onDragEnd={handleDragEnd}
+          >
+            <div className="flex gap-6 h-full min-w-max items-start">
+              <SortableContext items={visibleColumns.map(c => c.id)} strategy={horizontalListSortingStrategy}>
+                {visibleColumns.map((col) => {
+                  const columnIdeas = ideas.filter(idea => idea.columnId === col.id).filter(idea => {
+                    if (selectedTags.length > 0) {
+                       return idea.tags && idea.tags.some(t => selectedTags.includes(t));
+                    }
+                    return true;
+                  });
+                  
+                  return (
+                    <SortableColumn
+                      key={col.id}
+                      col={{...col, count: columnIdeas.length}}
+                      renamingColumnId={renamingColumnId}
+                      renameText={renameText}
+                      setRenameText={setRenameText}
+                      handleRenameColumn={handleRenameColumn}
+                      setRenamingColumnId={setRenamingColumnId}
+                      handleDeleteColumn={handleDeleteColumn}
+                    >
+                      <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
+                        <SortableContext 
+                          id={col.id}
+                          items={columnIdeas.map(i => i.id)}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          <div className="min-h-[10px]" data-dnd-kit-type="Column" id={col.id} />
+                          
+                              {columnIdeas.map(idea => (
+                                <SortableIdeaCard 
+                                  key={idea.id} 
+                                  idea={idea} 
+                                  onEdit={openEditModal}
+                                  onConvert={convertToPost}
+                                  onDelete={deleteIdea}
+                                  availableTags={tags}
+                                />
+                              ))}
+                        </SortableContext>
                         
-                            {columnIdeas.map(idea => (
-                              <SortableIdeaCard 
-                                key={idea.id} 
-                                idea={idea} 
-                                onEdit={openEditModal}
-                                onConvert={convertToPost}
-                                onDelete={deleteIdea}
-                                availableTags={tags}
-                              />
-                            ))}
-                      </SortableContext>
-                      
-                      <Button 
-                        type="dashed" 
-                        block 
-                        icon={<PlusOutlined />} 
-                        className="mt-2 text-gray-500 border-gray-300 hover:border-gray-400 hover:text-gray-700"
-                        onClick={() => openAddModal(col.id)}
-                      >
-                        Add Idea
-                      </Button>
+                        <Button 
+                          type="dashed" 
+                          block 
+                          icon={<PlusOutlined />} 
+                          className="mt-2 text-gray-500 border-gray-300 hover:border-gray-400 hover:text-gray-700"
+                          onClick={() => openAddModal(col.id)}
+                        >
+                          Add Idea
+                        </Button>
+                      </div>
+                    </SortableColumn>
+                  );
+                })}
+              </SortableContext>
+
+              {/* Add Group Column UI */}
+              <div className="w-[320px] shrink-0 h-full flex flex-col">
+                {isAddingGroup ? (
+                  <div className="bg-gray-100 p-3 rounded-xl border border-gray-200">
+                    <Input 
+                      autoFocus
+                      placeholder="Group Name" 
+                      value={newGroupName}
+                      onChange={e => setNewGroupName(e.target.value)}
+                      onPressEnter={handleAddGroup}
+                      className="mb-2"
+                    />
+                    <div className="flex gap-2">
+                      <Button type="primary" onClick={handleAddGroup} className="bg-[#282828] border-none">Add</Button>
+                      <Button type="text" onClick={() => { setIsAddingGroup(false); setNewGroupName(''); }}>Cancel</Button>
                     </div>
-                  </SortableColumn>
-                );
-              })}
-            </SortableContext>
-
-            {/* Add Group Column UI */}
-            <div className="w-[320px] shrink-0 h-full flex flex-col">
-              {isAddingGroup ? (
-                <div className="bg-gray-100 p-3 rounded-xl border border-gray-200">
-                  <Input 
-                    autoFocus
-                    placeholder="Group Name" 
-                    value={newGroupName}
-                    onChange={e => setNewGroupName(e.target.value)}
-                    onPressEnter={handleAddGroup}
-                    className="mb-2"
-                  />
-                  <div className="flex gap-2">
-                    <Button type="primary" onClick={handleAddGroup} className="bg-[#282828] border-none">Add</Button>
-                    <Button type="text" onClick={() => { setIsAddingGroup(false); setNewGroupName(''); }}>Cancel</Button>
                   </div>
-                </div>
-              ) : (
-                <Button 
-                  type="dashed" 
-                  icon={<PlusOutlined />} 
-                  className="w-full h-12 rounded-xl text-gray-500 border-gray-300 bg-transparent hover:bg-gray-50 hover:text-gray-800"
-                  onClick={() => setIsAddingGroup(true)}
-                >
-                  Add New Group
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <DragOverlay dropAnimation={{ sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }) }}>
-            {activeIdea ? (
-              <SortableIdeaCard 
-                idea={activeIdea} 
-                onEdit={() => {}} 
-                onConvert={() => {}} 
-                onDelete={() => {}}
-                availableTags={tags}
-              />
-            ) : activeColumn ? (
-              <div className={`w-[320px] shrink-0 flex flex-col rounded-2xl ${activeColumn.color} p-4 border border-gray-100 shadow-2xl opacity-80`}>
-                <div className="flex justify-between items-center mb-4 px-1">
-                  <div className="flex items-center gap-2">
-                    <Text strong className="text-gray-700">{activeColumn.title}</Text>
-                  </div>
-                </div>
+                ) : (
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />} 
+                    className="w-full h-12 rounded-xl text-gray-500 border-gray-300 bg-transparent hover:bg-gray-50 hover:text-gray-800"
+                    onClick={() => setIsAddingGroup(true)}
+                  >
+                    Add New Group
+                  </Button>
+                )}
               </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
-      </div>
+            </div>
+
+            <DragOverlay dropAnimation={{ sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }) }}>
+              {activeIdea ? (
+                <SortableIdeaCard 
+                  idea={activeIdea} 
+                  onEdit={() => {}} 
+                  onConvert={() => {}} 
+                  onDelete={() => {}}
+                  availableTags={tags}
+                />
+              ) : activeColumn ? (
+                <div className={`w-[320px] shrink-0 flex flex-col rounded-2xl ${activeColumn.color} p-4 border border-gray-100 shadow-2xl opacity-80`}>
+                  <div className="flex justify-between items-center mb-4 px-1">
+                    <div className="flex items-center gap-2">
+                      <Text strong className="text-gray-700">{activeColumn.title}</Text>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        </div>
+      )}
 
       {/* Idea Modal */}
       <Modal
@@ -994,14 +1274,14 @@ function IdeasBoard() {
         onCancel={() => {
           setIsAIModalOpen(false);
           setAiTopic('');
-          setGeneratedResult('');
+          setGeneratedOptions([]);
         }}
         footer={null}
-        width={500}
+        width={650}
       >
         <div className="flex flex-col gap-6 py-4">
           <div>
-            <Text className="text-gray-500 mb-3 block text-sm">Tell the AI what you want to post about, and we'll craft a perfect social media idea for you.</Text>
+            <Text className="text-gray-500 mb-3 block text-sm">Tell the AI what you want to post about, and we'll craft 3 perfect social media ideas for you.</Text>
             <TextArea
               placeholder="e.g., I want a post about how our new automation tool saves 10 hours a week for small businesses by handling their meeting notes..."
               rows={4}
@@ -1020,33 +1300,43 @@ function IdeasBoard() {
               className="mt-4 bg-[#282828] hover:bg-black border-none rounded-xl h-11 font-medium shadow-sm"
               icon={isGenerating ? null : <ThunderboltOutlined />}
             >
-              {isGenerating ? "Generating your brilliant idea..." : "Generate Idea"}
+              {isGenerating ? "Generating your brilliant ideas..." : "Generate Ideas"}
             </Button>
           </div>
 
-          {generatedResult && (
-            <div className="bg-gradient-to-br from-yellow-50/50 to-orange-50/50 p-5 rounded-2xl border border-yellow-100 shadow-inner animate-in fade-in slide-in-from-bottom-2">
-              <div className="flex justify-between items-start mb-3">
-                <Text strong className="text-yellow-800 text-xs uppercase tracking-wider">AI Suggestion</Text>
-                <ThunderboltOutlined className="text-yellow-500" />
-              </div>
-              <Text className="text-gray-800 text-base leading-relaxed italic">{generatedResult}</Text>
-              
-              <div className="flex gap-3 mt-6">
-                <Button 
-                  type="primary" 
-                  className="bg-[#282828] hover:bg-black border-none flex-1 h-10 rounded-xl"
-                  onClick={useAIIdea}
-                >
-                  Use It
-                </Button>
-                <Button 
-                  className="flex-1 h-10 rounded-xl border-gray-200"
-                  onClick={handleGenerateAI}
-                  disabled={isGenerating}
-                >
-                  Generate Another
-                </Button>
+          {generatedOptions && generatedOptions.length > 0 && (
+            <div className="space-y-4">
+              <Text strong className="text-gray-700 block text-xs uppercase tracking-wider">AI Generated Ideas (Select One to Add to Board)</Text>
+              <div className="grid grid-cols-1 gap-4 max-h-[400px] overflow-y-auto pr-1">
+                {generatedOptions.map((opt, idx) => (
+                  <div key={idx} className="bg-white border border-gray-100 rounded-xl p-5 shadow-sm hover:border-gray-300 transition-all flex flex-col justify-between">
+                    <div>
+                      <div className="flex justify-between items-center mb-3">
+                        <Tag color={TYPE_COLORS[opt.type] || 'default'} className="rounded-md flex items-center gap-1 border-none font-medium">
+                          {TYPE_ICONS[opt.type]} {opt.type}
+                        </Tag>
+                        <div className="flex gap-1">
+                          {opt.suggestedTags?.map(tagName => {
+                            const tag = tags.find(t => t.name.toLowerCase() === tagName.toLowerCase());
+                            return (
+                              <Tag key={tagName} color={tag ? tag.color : 'default'} className="text-[10px] m-0 border-none px-2 rounded-md">
+                                {tagName}
+                              </Tag>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <Paragraph className="text-gray-800 text-sm leading-relaxed mb-4 whitespace-pre-wrap font-medium">{opt.text}</Paragraph>
+                    </div>
+                    <Button 
+                      type="primary"
+                      onClick={() => handleUseGeneratedOption(opt)}
+                      className="bg-[#282828] hover:bg-black border-none h-9 rounded-lg font-medium self-end flex items-center gap-1"
+                    >
+                      <PlusOutlined /> Add to Board
+                    </Button>
+                  </div>
+                ))}
               </div>
             </div>
           )}

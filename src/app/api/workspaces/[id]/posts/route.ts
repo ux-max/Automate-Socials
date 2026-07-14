@@ -225,7 +225,7 @@ export async function POST(
         { status: 400 }
       );
     }
-    const { text, mediaUrls, status, scheduledFor, channelIds, instagramType, googlePostType, googleOffer, googleEvent } = validation.data;
+    const { text, mediaUrls, status, scheduledFor, channelIds, instagramType, googlePostType, googleOffer, googleEvent, googleCta } = validation.data;
 
     // Initialize QStash client
     const qstashClient = new QStashClient({
@@ -270,6 +270,9 @@ export async function POST(
           channelIds: channels.map((c: any) => c.id),
           instagramType: instagramType || 'post',
           googlePostType: googlePostType || 'STANDARD',
+          googleOffer: googleOffer ? (googleOffer as any) : undefined,
+          googleEvent: googleEvent ? (googleEvent as any) : undefined,
+          googleCta: googleCta ? (googleCta as any) : undefined,
         },
       });
 
@@ -336,6 +339,9 @@ export async function POST(
           channelIds: channels.map((c: any) => c.id),
           instagramType: instagramType || 'post',
           googlePostType: googlePostType || 'STANDARD',
+          googleOffer: googleOffer ? (googleOffer as any) : undefined,
+          googleEvent: googleEvent ? (googleEvent as any) : undefined,
+          googleCta: googleCta ? (googleCta as any) : undefined,
         },
       });
 
@@ -388,12 +394,79 @@ export async function POST(
         channelIds: channelIds || [],
         instagramType: instagramType || 'post',
         googlePostType: googlePostType || 'STANDARD',
+        googleOffer: googleOffer ? (googleOffer as any) : undefined,
+        googleEvent: googleEvent ? (googleEvent as any) : undefined,
+        googleCta: googleCta ? (googleCta as any) : undefined,
       },
     });
 
     return NextResponse.json({ success: true, post });
   } catch (error: any) {
     console.error('[POST /api/workspaces/[id]/posts] Error:', error);
+    return NextResponse.json(
+      { error: error.message || 'Internal Server Error' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const authUser = await getAuthenticatedUser();
+    if (!authUser) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const workspaceId = params.id;
+    const { allowed } = await checkWorkspaceRole(authUser.id, workspaceId, [
+      'OWNER',
+      'ADMIN',
+      'EDITOR',
+    ]);
+
+    if (!allowed) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const postId = searchParams.get('postId');
+
+    if (!postId) {
+      return NextResponse.json({ error: 'Missing postId parameter' }, { status: 400 });
+    }
+
+    // Verify post belongs to this workspace
+    const post = await prisma.post.findFirst({
+      where: { id: postId, workspaceId },
+    });
+
+    if (!post) {
+      return NextResponse.json({ error: 'Post not found in this workspace' }, { status: 404 });
+    }
+
+    // If scheduled, cancel Upstash QStash job
+    if (post.qstashMessageId) {
+      const qstashClient = new QStashClient({
+        token: process.env.QSTASH_TOKEN || '',
+      });
+      try {
+        await qstashClient.messages.delete(post.qstashMessageId);
+      } catch (err) {
+        console.error('[DELETE /posts] Failed to delete QStash message:', err);
+      }
+    }
+
+    // Delete post (this will cascade delete post analytics)
+    await prisma.post.delete({
+      where: { id: postId },
+    });
+
+    return NextResponse.json({ success: true, message: 'Post deleted successfully' });
+  } catch (error: any) {
+    console.error('[DELETE /api/workspaces/[id]/posts] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Internal Server Error' },
       { status: 500 }

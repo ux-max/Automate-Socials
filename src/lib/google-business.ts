@@ -56,14 +56,54 @@ export async function fetchGoogleLocations(accessToken: string): Promise<any[]> 
   }
 }
 
+function parseGoogleDate(dateStr?: string | null) {
+  if (!dateStr) return undefined;
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return undefined;
+  return {
+    year: parseInt(parts[0], 10),
+    month: parseInt(parts[1], 10),
+    day: parseInt(parts[2], 10)
+  };
+}
+
+function parseGoogleTime(timeStr?: string | null) {
+  if (!timeStr) return undefined;
+  const parts = timeStr.split(':');
+  if (parts.length < 2) return undefined;
+  return {
+    hours: parseInt(parts[0], 10),
+    minutes: parseInt(parts[1], 10),
+    seconds: parts[2] ? parseInt(parts[2], 10) : 0,
+    nanos: 0
+  };
+}
+
 export async function publishGooglePost(
   locationName: string, 
   postData: {
     summary: string;
     topicType: 'STANDARD' | 'EVENT' | 'OFFER';
     mediaUrls?: string[];
-    offer?: { couponCode?: string, termsConditions?: string };
-    event?: { title: string, schedule: any };
+    offer?: { 
+      couponCode?: string; 
+      termsConditions?: string;
+      startDate?: string;
+      startTime?: string;
+      endDate?: string;
+      endTime?: string;
+    };
+    event?: { 
+      title?: string;
+      startDate?: string;
+      startTime?: string;
+      endDate?: string;
+      endTime?: string;
+    };
+    cta?: {
+      ctaType?: string;
+      ctaUrl?: string;
+    };
   }, 
   accessToken: string
 ) {
@@ -87,13 +127,47 @@ export async function publishGooglePost(
 
     if (postData.topicType === 'OFFER' && postData.offer) {
       payload.offer = {
-        couponCode: postData.offer.couponCode,
-        termsConditions: postData.offer.termsConditions,
+        couponCode: postData.offer.couponCode || undefined,
+        termsConditions: postData.offer.termsConditions || undefined,
       };
+
+      const startDate = parseGoogleDate(postData.offer.startDate);
+      const startTime = parseGoogleTime(postData.offer.startTime);
+      const endDate = parseGoogleDate(postData.offer.endDate);
+      const endTime = parseGoogleTime(postData.offer.endTime);
+
+      if (startDate || startTime || endDate || endTime) {
+        payload.event = {
+          title: 'Special Offer',
+          schedule: {
+            startDate,
+            startTime,
+            endDate,
+            endTime,
+          }
+        };
+      }
     } else if (postData.topicType === 'EVENT' && postData.event) {
+      const startDate = parseGoogleDate(postData.event.startDate);
+      const startTime = parseGoogleTime(postData.event.startTime);
+      const endDate = parseGoogleDate(postData.event.endDate);
+      const endTime = parseGoogleTime(postData.event.endTime);
+
       payload.event = {
-        title: postData.event.title,
-        schedule: postData.event.schedule, // Requires start and end date/time
+        title: postData.event.title || 'Event',
+        schedule: {
+          startDate,
+          startTime,
+          endDate,
+          endTime,
+        }
+      };
+    }
+
+    if (postData.cta && postData.cta.ctaType && postData.cta.ctaUrl && postData.cta.ctaType !== 'ACTION_TYPE_UNSPECIFIED') {
+      payload.callToAction = {
+        actionType: postData.cta.ctaType,
+        url: postData.cta.ctaUrl,
       };
     }
 

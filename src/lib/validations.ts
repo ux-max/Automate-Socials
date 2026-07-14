@@ -20,8 +20,25 @@ export const createPostSchema = z.object({
   channelIds: z.array(z.string().uuid('Invalid channel ID format')).optional(),
   instagramType: z.enum(['post', 'reel', 'story']).optional(),
   googlePostType: z.enum(['STANDARD', 'EVENT', 'OFFER']).optional(),
-  googleOffer: z.any().optional(),
-  googleEvent: z.any().optional(),
+  googleOffer: z.object({
+    couponCode: z.string().optional().nullable().or(z.literal('')),
+    termsConditions: z.string().optional().nullable().or(z.literal('')),
+    startDate: z.string().optional().nullable().or(z.literal('')),
+    startTime: z.string().optional().nullable().or(z.literal('')),
+    endDate: z.string().optional().nullable().or(z.literal('')),
+    endTime: z.string().optional().nullable().or(z.literal('')),
+  }).optional().nullable(),
+  googleEvent: z.object({
+    title: z.string().optional().nullable().or(z.literal('')),
+    startDate: z.string().optional().nullable().or(z.literal('')),
+    startTime: z.string().optional().nullable().or(z.literal('')),
+    endDate: z.string().optional().nullable().or(z.literal('')),
+    endTime: z.string().optional().nullable().or(z.literal('')),
+  }).optional().nullable(),
+  googleCta: z.object({
+    ctaType: z.string().optional().nullable().or(z.literal('')),
+    ctaUrl: z.string().optional().nullable().or(z.literal('')),
+  }).optional().nullable(),
 })
 .refine((data) => {
   // If not draft, it must have text or media
@@ -98,5 +115,49 @@ export const generateProductPostSchema = z.object({
   style: z.string().min(1, 'Style is required').max(100, 'Style cannot exceed 100 characters'),
   additionalInstructions: z.string().max(1000, 'Additional instructions cannot exceed 1000 characters').optional().nullable(),
   generateText: z.boolean().optional().default(true),
+});
+/**
+ * Validator schema for creating or updating a Landing Page.
+ */
+export const landingPageSchema = z.object({
+  title: z.string().min(1, 'Title is required').max(100, 'Title cannot exceed 100 characters'),
+  slug: z.string().min(1, 'Slug is required').max(50, 'Slug cannot exceed 50 characters').regex(/^[a-z0-9-_]+$/, 'Slug can only contain lowercase letters, numbers, hyphens, and underscores'),
+  description: z.string().max(500, 'Description cannot exceed 500 characters').optional().nullable().or(z.literal('')),
+  avatarUrl: z.string().optional().nullable().or(z.literal('')),
+  theme: z.any().optional(),
+  links: z.any().optional(),
+  socials: z.any().optional(),
+  settings: z.any().optional(),
+  published: z.boolean().optional().default(true),
+});
+
+/**
+ * Validator schema for AI landing page generation.
+ */
+export const aiPageGenerationSchema = z.object({
+  prompt: z.string().min(1, 'Prompt is required').max(1000, 'Prompt cannot exceed 1000 characters'),
+});
+
+/**
+ * Validator schema for Content Hub Ideas Board.
+ */
+export const ideaSchema = z.object({
+  text: z.string().min(1, 'Idea description/text is required').max(10000, 'Idea text is too long'),
+  columnId: z.string().uuid('Invalid column ID format'),
+  type: z.enum(['Text', 'Video', 'Carousel', 'Reel']).default('Text'),
+  tags: z.array(z.string()).optional().default([]),
+  imageUrl: z.string().url('Invalid image URL format').optional().nullable().or(z.literal('')),
+  position: z.number().int().nonnegative().optional().default(0),
+});
+
+export const ideaColumnSchema = z.object({
+  title: z.string().min(1, 'Group title is required').max(100, 'Title is too long'),
+  color: z.string().max(50, 'Color format is invalid').optional().default('bg-gray-100'),
+  position: z.number().int().nonnegative().optional().default(0),
+});
+
+export const ideaTagSchema = z.object({
+  name: z.string().min(1, 'Tag name is required').max(50, 'Tag name is too long'),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Tag color must be a valid hex color code (e.g. #FF0000)'),
 });
 
